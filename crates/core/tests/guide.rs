@@ -5,7 +5,6 @@ use easyplots_core::{Config, Engine};
 
 fn engine() -> Engine {
     let mut config = Config::default();
-    // No data folder on purpose: lessons may only use the built-in demo/ files.
     config.general.data_dir = "/nonexistent-for-the-guide".into();
     Engine::new(config)
 }
@@ -28,7 +27,6 @@ fn every_lesson_draws() {
 #[test]
 fn drawn_table_gives_the_numbers() {
     let mut engine = engine();
-    // Two curves: long format with a series column; every point one row.
     let t = engine
         .drawn_table(
             "line demo/run_a.csv x=t y=temp + demo/run_b.csv x=t y=temp",
@@ -37,7 +35,6 @@ fn drawn_table_gives_the_numbers() {
         .unwrap();
     assert_eq!(t.lines().next(), Some("series\tx\ty"));
     assert!(t.lines().count() > 10, "{t}");
-    // Summary bars: category names on x, the error bar in its own column.
     let t = engine
         .drawn_table("bar demo/categorical.csv x=bed y=yield stat=mean", None)
         .unwrap();
@@ -49,7 +46,6 @@ fn drawn_table_gives_the_numbers() {
 fn every_demo_file_opens_by_its_reserved_name() {
     let mut engine = engine();
     for (name, _) in easyplots_core::demo::FILES {
-        // With and without .csv, as for real files.
         for typed in [name.to_string(), name.trim_end_matches(".csv").to_string()] {
             let table = engine
                 .columns(&typed, None)
@@ -59,7 +55,6 @@ fn every_demo_file_opens_by_its_reserved_name() {
     }
 }
 
-/// The lessons show good practice: none of them may set off the plot advisor.
 #[test]
 fn no_lesson_gets_a_hint() {
     let mut engine = engine();

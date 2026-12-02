@@ -149,7 +149,6 @@ impl Style {
             ),
             "dark" => {
                 let mut palette = OKABE_ITO.to_vec();
-                // Black disappears on dark; brighten the darkest blue a little.
                 palette[0] = Color(0x3d, 0x9c, 0xe0);
                 palette[7] = Color(0xe6, 0xe6, 0xe6);
                 Style::screen(
@@ -188,8 +187,6 @@ impl Style {
                 )));
             }
         };
-        // `style.grid` in config.toml applies to paper; the screen themes always start with a
-        // grid. Either way, `grid=on|off` on a plot decides for that plot.
         if !font.eq_ignore_ascii_case("auto") {
             style.font = Font::from_name(font).ok_or_else(|| {
                 let names: Vec<&str> = Font::ALL.iter().map(|f| f.name()).collect();

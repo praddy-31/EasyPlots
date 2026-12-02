@@ -1,22 +1,17 @@
-// Launcher UI test: drives the built launcher (app/dist) in Chromium, with stand-in
-// answers instead of the Rust side, and saves screenshots.
-//
 //   npm --prefix app run build
 //   npm --prefix app run test:ui            (screenshots go to app/tests/out/)
-//
 // Uses Playwright's Chromium, or the browser at $CHROMIUM_PATH if set.
 import { chromium, webkit } from "playwright";
-import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { serve } from "./serve.mjs";
 
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
 const DIST = here("../dist");
 const OUT = here("./out");
 mkdirSync(OUT, { recursive: true });
 const THUMB = "data:image/png;base64," + readFileSync(here("../../docs/gallery/line_two_columns.png")).toString("base64");
-const server = spawn("python3", ["-m", "http.server", "4173", "--directory", DIST], { stdio: "ignore" });
-await new Promise((r) => setTimeout(r, 800));
+const SITE = await serve(DIST);
 
 const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
 let failures = 0;
@@ -37,7 +32,7 @@ async function open(theme = "mocha", engine = browser) {
     window.__calls = [];
     let cb = 0;
     const handlers = {
-      launcher_info: () => ({ mode: "picker", history: ["scatter run_a.csv x=t y=temp"], warnings: [], data_dir: "~/Documents", scanning: false,
+      launcher_info: () => ({ mode: window.__mode ?? "picker", history: ["scatter run_a.csv x=t y=temp"], warnings: window.__warnings ?? [], data_dir: "~/Documents", scanning: false,
         format: "png", live_preview: true, presets: [{ name: "thesis", command: "line simple.csv x=time y=temp --style=thesis" }],
         styles: window.__styles ?? [],
         flags: ["markers", "between", "band", "dropna", "logx", "logy", "stacked", "grouped", "density", "filled", "values"],
@@ -75,7 +70,6 @@ async function open(theme = "mocha", engine = browser) {
       preview: ({ command }) => {
         const i = command.indexOf("tmie");
         if (i >= 0) throw { message: 'no column "tmie" in simple.csv — did you mean "time"?', start: i, end: i + 4 };
-        // The plot advisor: two columns far apart get a hint with a fix (round 11).
         const advice = command.endsWith("y=temp,pressure")
           ? [{ text: "pressure looks flat beside the other curve: axis=right gives it its own axis", fix: command.replace(",pressure", " + y=pressure axis=right") }]
           : command.includes("legend=br") ? [{ text: "panel 1: the legend covers data: legend=out puts it beside the plot", fix: null }] : [];
@@ -123,7 +117,6 @@ async function open(theme = "mocha", engine = browser) {
         return handler;
       },
     };
-    // Events from the Rust side: window.__emit("launcher-shown").
     window.__listeners = {};
     window.__emit = (event, payload = null) => (window.__listeners[event] ?? []).forEach((id) => window[`_${id}`]({ event, id, payload }));
     window.__TAURI_INTERNALS__ = {
@@ -140,7 +133,7 @@ async function open(theme = "mocha", engine = browser) {
       metadata: { currentWindow: { label: "launcher" }, currentWebview: { windowLabel: "launcher", label: "launcher" } },
     };
   }, { thumb: THUMB, theme: THEMES[theme] });
-  await page.goto("http://localhost:4173/launcher/index.html");
+  await page.goto(`${SITE}/launcher/index.html`);
   await page.waitForTimeout(400);
   return page;
 }
@@ -152,12 +145,11 @@ const text = (p, sel) => p.$eval(sel, (e) => e.textContent);
 const hasClass = (p, sel, c) => p.$eval(sel, (e, c) => e.classList.contains(c), c);
 const pause = (p, ms = 150) => p.waitForTimeout(ms);
 
-// --- picker flow: file → type → columns, with a typo in a column name ---
 let p = await open();
 await pause(p, 350);
 await p.screenshot({ path: `${OUT}/1_files.png` });
 check(await p.isVisible("#peek") && (await text(p, "#peek")).includes("first 3 of 40 rows") && (await text(p, "#peek th")).includes("time"),
-  "the highlighted file's first rows are shown beside the list (round 10)");
+  "the highlighted file's first rows are shown beside the list");
 check(await p.$eval("#peek", (e) => e.getBoundingClientRect().right <= document.querySelector("#panel").getBoundingClientRect().right), "the peek stays inside the launcher");
 await p.keyboard.type("runs");
 await pause(p, 350);
@@ -166,7 +158,7 @@ await p.screenshot({ path: `${OUT}/1b_folder.png` });
 for (let i = 0; i < 4; i++) await p.keyboard.press("Backspace");
 await pause(p);
 check((await labels(p)).length === 6, "file stage lists CSVs");
-check((await labels(p)).includes("dma_sample_3.csv"), "a file deep in folders shows its name first (owner: long paths hid it)");
+check((await labels(p)).includes("dma_sample_3.csv"), "a file deep in folders shows its name first");
 check(await p.$eval("#list li:nth-child(6) .folder", (e) => e.getBoundingClientRect().right <= e.closest("li").getBoundingClientRect().right + 1), "its folder is cut to fit");
 check((await p.$eval("#panel", (e) => getComputedStyle(e).backgroundColor)) === "rgba(30, 30, 46, 0.9)", "theme colour at 90% opacity");
 await p.keyboard.type("smiple");
@@ -174,31 +166,31 @@ await pause(p);
 check((await labels(p))[0] === "simple.csv" && (await details(p))[0] === "did you mean?", "file typo offers the closest file");
 await p.keyboard.press("Enter");
 await pause(p);
-check((await text(p, "#stage")) === "type", "type stage right after the file (owner's request)");
+check((await text(p, "#stage")) === "type", "type stage right after the file");
 const labels_ = await labels(p);
 check(["hist", "heatmap", "contour", "kde", "violin", "polar", "fft"].every((k) => labels_.includes(k)), "M4 and M6 plot types listed");
 check(labels_.at(-1) === "preset: thesis", "type stage offers presets for the chosen file, last");
 await pause(p, 400);
-check(await p.isVisible("#live"), "live preview in the picker: the highlighted type, drawn (owner's question)");
+check(await p.isVisible("#live"), "live preview in the picker: the highlighted type, drawn");
 check((await calls(p, "preview_thumb")).at(-1)[1].command === "line simple.csv", `live preview draws ${(await calls(p, "preview_thumb")).at(-1)[1].command}`);
 await p.screenshot({ path: `${OUT}/3_types.png` });
-await p.keyboard.press("Enter"); // line
+await p.keyboard.press("Enter");
 await pause(p);
 check((await text(p, "#stage")) === "x", "x stage after the type");
 check((await labels(p))[0] === "(row number)", "row number offered for x");
 await p.keyboard.type("tmie");
 await pause(p);
-check((await labels(p))[0] === "time" && (await details(p))[0] === "did you mean?", "column typo offers the closest column (owner's bug)");
+check((await labels(p))[0] === "time" && (await details(p))[0] === "did you mean?", "column typo offers the closest column");
 await p.keyboard.press("Enter");
 await pause(p);
 check((await text(p, "#stage")) === "y", "y stage");
 check((await p.$eval("#list li", (e) => e.textContent)).includes("tick several"), "y stage says how to pick several columns");
 check(!(await labels(p)).includes("note") && !(await labels(p)).includes("date"), "y lists only number columns");
 check((await details(p)).includes("16.9 – 28.2 · mean 22.4 · 2 blanks"), "columns show their range, mean and blanks");
-await p.keyboard.press("Tab"); // temp
+await p.keyboard.press("Tab");
 await p.keyboard.press("ArrowDown");
 await p.keyboard.press("ArrowDown");
-await p.keyboard.press("Tab"); // Voltage (V)
+await p.keyboard.press("Tab");
 await pause(p);
 await p.screenshot({ path: `${OUT}/2_y_ticks.png` });
 check((await text(p, "#crumb")).includes('y=temp,"Voltage (V)"'), "crumb shows ticked y columns");
@@ -207,10 +199,9 @@ await pause(p);
 check((await val(p)) === 'line simple.csv x=time y=temp,"Voltage (V)" ', `command built: ${await val(p)}`);
 check((await text(p, "#mirror .tok-type")) === "line" && (await text(p, "#mirror .tok-file")) === "simple.csv", "command is coloured");
 
-// The picker asks only what each type needs (owner's M4 note on hist).
 async function pick(kind, ...steps) {
   const q = await open();
-  await q.keyboard.press("Enter"); // simple.csv
+  await q.keyboard.press("Enter");
   await pause(q);
   await q.keyboard.type(kind);
   await pause(q);
@@ -227,7 +218,7 @@ async function pick(kind, ...steps) {
   return [q, stages];
 }
 let [q, st] = await pick("hist", "pressure");
-check(st.join() === "x" && (await val(q)) === "hist simple.csv x=pressure ", `hist asks for x only (owner's note): ${st} → ${await val(q)}`);
+check(st.join() === "x" && (await val(q)) === "hist simple.csv x=pressure ", `hist asks for x only: ${st} → ${await val(q)}`);
 [q, st] = await pick("box", "temp", "note");
 check(st.join() === "y,group" && (await val(q)) === "box simple.csv x=note y=temp ", `box asks y then a group: ${st} → ${await val(q)}`);
 [q, st] = await pick("box", "temp", "");
@@ -236,14 +227,13 @@ check((await val(q)) === "box simple.csv y=temp ", `box without groups: ${await 
 check(st.join() === "x" && (await val(q)) === "heatmap simple.csv ", `heatmap of the whole table: ${await val(q)}`);
 [q, st] = await pick("contour", "time", "temp", "pressure");
 check((await val(q)) === "contour simple.csv x=time y=temp z=pressure ", `contour from three columns: ${await val(q)}`);
-// ⌫ steps back one stage at a time, to the type and then the file.
 q = await open();
 await q.keyboard.press("Enter");
 await pause(q);
 await q.keyboard.type("scatter");
 await q.keyboard.press("Enter");
 await pause(q);
-await q.keyboard.press("Enter"); // x = row number
+await q.keyboard.press("Enter");
 await pause(q);
 await q.keyboard.press("Backspace");
 await pause(q);
@@ -255,7 +245,6 @@ await q.keyboard.press("Backspace");
 await pause(q);
 check((await text(q, "#stage")) === "file", "⌫ goes back to the file");
 
-// --- preview, save, open ---
 await p.keyboard.type('title="Run 3"');
 await p.keyboard.press("Enter");
 await pause(p, 300);
@@ -282,7 +271,7 @@ await pause(p);
 check(await p.isVisible("#error"), "a preset name with a space is refused");
 await p.fill("#query", "");
 await p.keyboard.type("runs");
-check((await text(p, "#mirror")) === "runs", "the preset name shows while typing (owner's bug: invisible)");
+check((await text(p, "#mirror")) === "runs", "the preset name shows while typing");
 await p.keyboard.press("Enter");
 await pause(p);
 check((await calls(p, "save_preset")).some((c) => c[1].name === "runs") && (await text(p, "#status")).includes("runs"), "⌘D keeps the plot as a preset");
@@ -296,7 +285,6 @@ await p.keyboard.press("Enter");
 await pause(p);
 check((await calls(p, "open_plot")).length === 1, "↵ after saving opens the plot");
 
-// --- editing a preview goes back to command mode; Save As ---
 p = await open();
 await p.keyboard.type("line simple.csv x=time y=temp");
 await p.keyboard.press("Enter");
@@ -310,7 +298,6 @@ check((await text(p, "#stage")) === "cmd" && (await calls(p, "end_preview")).len
 check((await p.$$("#list .swatch")).length === 3, "colour suggestions show swatches");
 await p.screenshot({ path: `${OUT}/6_colours.png` });
 
-// --- an error, in another theme ---
 p = await open("gruvbox");
 await p.keyboard.type("line simple.csv x=tmie y=temp");
 await pause(p);
@@ -324,7 +311,6 @@ const sel = await p.$eval("#query", (e) => e.value.slice(e.selectionStart, e.sel
 check(sel === "tmie", "the typo is selected for retyping");
 await p.screenshot({ path: `${OUT}/7_error_gruvbox.png` });
 
-// --- ⌘2 saves this plot as PDF ---
 p = await open();
 await p.keyboard.type("line simple.csv x=time y=temp");
 await pause(p, 700);
@@ -336,9 +322,8 @@ await pause(p, 200);
 check((await calls(p, "save_preview")).some((c) => c[1].format === "pdf"), "⌘2 saves as PDF");
 await p.screenshot({ path: `${OUT}/9_live.png` });
 
-// --- presets in the picker, colour picker in command mode ---
 p = await open();
-await p.keyboard.press("Enter"); // simple.csv
+await p.keyboard.press("Enter");
 await pause(p);
 await p.keyboard.press("ArrowUp");
 await p.keyboard.press("Enter");
@@ -350,7 +335,6 @@ await p.keyboard.type("b");
 await pause(p);
 check((await labels(p)).includes("Pick a colour…"), "color= offers the colour panel");
 
-// --- history and mode switching ---
 p = await open();
 await p.keyboard.press("ArrowUp");
 await pause(p);
@@ -378,12 +362,11 @@ await p.keyboard.press("Escape");
 await pause(p);
 check((await calls(p, "hide_launcher")).length >= 1, "Esc hides the launcher");
 
-// --- clicking away keeps the draft; Esc starts fresh (owner's M4 note) ---
 p = await open();
 await p.keyboard.press("Meta+e");
 await p.keyboard.type("scatter simple.csv x=time y=te");
 await pause(p);
-await p.evaluate(() => window.__emit("launcher-shown")); // hidden by a click elsewhere, shown again
+await p.evaluate(() => window.__emit("launcher-shown"));
 await pause(p, 250);
 check((await val(p)) === "scatter simple.csv x=time y=te", "a click-away keeps what was typed");
 await p.keyboard.press("Escape");
@@ -391,8 +374,7 @@ await pause(p);
 await p.evaluate(() => window.__emit("launcher-shown"));
 await pause(p, 250);
 check((await text(p, "#stage")) === "file" && (await val(p)) === "", "after Esc it starts fresh");
-check(await p.isHidden("#live"), "the old live drawing is gone after Esc (owner's bug)");
-// A preview left by clicking away comes back as its command.
+check(await p.isHidden("#live"), "the old live drawing is gone after Esc");
 await p.keyboard.type("line simple.csv x=time y=temp");
 await p.keyboard.press("Enter");
 await pause(p, 300);
@@ -400,12 +382,10 @@ await p.evaluate(() => window.__emit("launcher-shown"));
 await pause(p, 250);
 check((await text(p, "#stage")) === "cmd" && (await val(p)) === "line simple.csv x=time y=temp", "a preview comes back as its command");
 
-// A slow save finishing after Esc doesn't take over the fresh launcher (seen in the real app:
-// the next ↵ then opened the old plot and closed the launcher).
 await p.evaluate(() => (window.__slowSave = true));
-await p.keyboard.press("Enter"); // preview
+await p.keyboard.press("Enter");
 await pause(p, 300);
-await p.keyboard.press("Enter"); // save, slowly
+await p.keyboard.press("Enter");
 await pause(p, 50);
 await p.keyboard.press("Escape");
 await p.evaluate(() => window.__emit("launcher-shown"));
@@ -416,14 +396,13 @@ await p.keyboard.press("Enter");
 await pause(p, 300);
 check(await p.isVisible("#plot"), "↵ draws straight away in the new session");
 
-// --- ⌘O: the saved-plots browser ---
 p = await open();
 await p.keyboard.press("Meta+o");
 await pause(p, 300);
 check((await p.$$(".grid .tile")).length === 4 && (await text(p, "#stage")) === "plots", "⌘O shows the saved plots as a grid");
 check(await p.$eval(".grid .tile img", (i) => i.src.startsWith("data:image/png")), "with pictures");
 await p.screenshot({ path: `${OUT}/11_browser.png` });
-await p.keyboard.press("ArrowDown"); // 3 columns: the 4th tile
+await p.keyboard.press("ArrowDown");
 await pause(p);
 check((await text(p, ".grid .tile.selected .name")) === "box.png", "↓ moves a row down");
 await p.keyboard.type("hist");
@@ -432,6 +411,8 @@ check((await p.$$(".grid .tile")).length === 1, "typing filters by name or comma
 await p.keyboard.press("Enter");
 await pause(p);
 check((await text(p, "#stage")) === "cmd" && (await val(p)) === "hist samples.csv x=height ", `↵ puts its command back: ${await val(p)}`);
+await pause(p, 350);
+check(await p.isVisible("#live") && (await calls(p, "preview_thumb")).at(-1)?.[1].command === "hist samples.csv x=height", "a plot picked in the grid is drawn beside the list without typing");
 await p.fill("#query", "again");
 await p.keyboard.press("Enter");
 await pause(p, 300);
@@ -440,12 +421,11 @@ await p.keyboard.press("Meta+Enter");
 await pause(p);
 check((await calls(p, "open_plot")).length === 1, "⌘↵ opens the file");
 
-// --- files dropped on the menu-bar icon: the first is picked, the rest overlaid ---
 p = await open();
 await p.evaluate(() => window.__emit("launcher-shown", ["~/Data/run_a.csv", "~/Data/run b.csv"]));
 await pause(p, 300);
 check((await text(p, "#stage")) === "type" && (await text(p, "#crumb")).includes("+ 1 more file"), "a drop picks the first file and says more are coming");
-await p.keyboard.press("Enter"); // line
+await p.keyboard.press("Enter");
 await pause(p);
 await p.keyboard.type("time");
 await p.keyboard.press("Enter");
@@ -455,7 +435,107 @@ await p.keyboard.press("Enter");
 await pause(p);
 check((await val(p)) === 'line ~/Data/run_a.csv x=time y=temp + "~/Data/run b.csv" x=time y=temp ', `the other file is overlaid: ${await val(p)}`);
 
-// --- a table on the clipboard is the first file; choosing it keeps it as a file ---
+{
+  const show = async (q, files) => {
+    await q.evaluate((f) => window.__emit("launcher-shown", f), files ?? null);
+    await pause(q, 250);
+  };
+  const press = async (q, ...keys) => {
+    for (const k of keys) {
+      await q.keyboard.press(k);
+      await pause(q, 70);
+    }
+  };
+  const toX = ["Enter", "Enter"];
+  const toY = [...toX, "Enter"];
+  const finished = [...toY, "ArrowDown", "Enter"];
+  const ways = {
+    "Esc at x": (q) => press(q, ...toX, "Escape"),
+    "Esc at y": (q) => press(q, ...toY, "Escape"),
+    "Esc after the columns": (q) => press(q, ...finished, "Escape"),
+    "still open at y": (q) => press(q, "Meta+p", ...toY),
+  };
+  for (const mode of ["picker", "command"]) {
+    for (const [way, leave] of Object.entries(ways)) {
+      const reopened = way.startsWith("Esc");
+      const q = await open();
+      await q.evaluate((m) => (window.__mode = m), mode);
+      await press(q, "Escape");
+      await show(q);
+      if (mode === "command") await press(q, "Meta+e");
+      await leave(q);
+      if (reopened) await show(q);
+      await show(q, ["~/Data/run_a.csv", "~/Data/run_b.csv"]);
+      const at = `${await text(q, "#stage")}: ${await text(q, "#crumb")}`;
+      await press(q, ...finished.slice(1));
+      const want = "line ~/Data/run_a.csv y=temp + ~/Data/run_b.csv y=temp ";
+      check(at === "type: … ~/Data/run_a.csv + 1 more file" && (await val(q)) === want,
+        `${mode} mode, drop after "${way}": at ${at} → "${await val(q)}"`);
+      await q.close();
+    }
+    const q = await open();
+    await q.evaluate((m) => (window.__mode = m), mode);
+    await press(q, "Escape");
+    await show(q);
+    if (mode === "command") await press(q, "Meta+e");
+    await press(q, ...toY);
+    await show(q);
+    check((await text(q, "#stage")) === "y" && (await text(q, "#crumb")) === "line simple.csv", `${mode} mode: the hotkey keeps the pick where it was (${await text(q, "#stage")}: ${await text(q, "#crumb")})`);
+    await show(q, ["~/Data/run_a.csv"]);
+    check((await text(q, "#stage")) === "type" && (await text(q, "#crumb")) === "… ~/Data/run_a.csv", `${mode} mode: a drop on that kept pick starts afresh (${await text(q, "#stage")}: ${await text(q, "#crumb")})`);
+    await q.close();
+  }
+}
+
+{
+  const drawn = async (q) => {
+    await pause(q, 500);
+    return (await calls(q, "preview_thumb")).at(-1)?.[1].command;
+  };
+  const draws = async (q, want, what) => {
+    const got = await drawn(q);
+    check(got === want && await q.isVisible("#live") && !(await hasClass(q, "#live", "stale")), `the small drawing ${what}: ${got}`);
+  };
+  let q = await open();
+  await q.evaluate(() => window.__emit("launcher-shown", ["~/Data/run_a.csv", "~/Data/run_b.csv"]));
+  await draws(q, "line ~/Data/run_a.csv + ~/Data/run_b.csv", "shows both dropped files at the type step");
+  await q.keyboard.press("Enter");
+  await q.keyboard.type("time");
+  await q.keyboard.press("Enter");
+  await pause(q);
+  await q.keyboard.press("ArrowDown");
+  await q.keyboard.press("Enter");
+  await draws(q, "line ~/Data/run_a.csv x=time y=pressure + ~/Data/run_b.csv x=time y=pressure", "shows both in the finished command");
+  await q.close();
+
+  q = await open();
+  for (const k of ["Enter", "Enter", "Enter"]) {
+    await q.keyboard.press(k);
+    await pause(q);
+  }
+  await pause(q, 400);
+  await q.locator("#list li", { hasText: "pressure" }).click();
+  await draws(q, "line simple.csv y=pressure", "follows a click on the last column");
+  await q.close();
+}
+
+p = await open();
+await p.keyboard.press("Enter");
+await pause(p);
+await p.keyboard.press("Enter");
+await pause(p);
+await p.keyboard.press("ArrowDown");
+await p.keyboard.press("Escape");
+await p.evaluate(() => {
+  window.__calls.length = 0;
+  window.__clip = new Promise((r) => setTimeout(() => r(null), 400));
+  window.__emit("launcher-shown");
+});
+await pause(p, 100);
+await p.keyboard.press("Enter");
+await pause(p, 600);
+check((await text(p, "#stage")) === "file" && (await calls(p, "list_columns")).length === 0, `↵ while a fresh start waits doesn't take the old step's row as a file (${JSON.stringify((await calls(p, "list_columns")).map((c) => c[1]))})`);
+
 p = await open();
 await p.evaluate(() => (window.__clip = { rows: 12, columns: 3 }));
 await p.evaluate(() => window.__emit("launcher-shown"));
@@ -464,15 +544,14 @@ check((await labels(p))[0] === "Clipboard" && (await details(p))[0].startsWith("
 await p.keyboard.press("Enter");
 await pause(p);
 check((await calls(p, "save_clipboard")).length === 1 && (await text(p, "#stage")) === "type", "choosing it saves it and goes on to the type");
-await p.keyboard.press("Enter"); // line
+await p.keyboard.press("Enter");
 await pause(p);
-await p.keyboard.press("Enter"); // row number
+await p.keyboard.press("Enter");
 await pause(p);
-await p.keyboard.press("Enter"); // first y
+await p.keyboard.press("Enter");
 await pause(p);
 check((await val(p)).startsWith("line ~/Plots/pasted/pasted-2026-10-23-140500.tsv"), `the command names the saved file: ${await val(p)}`);
 
-// --- a workbook sheet is one entry; its columns come from that sheet ---
 p = await open();
 await p.keyboard.type("book");
 await pause(p);
@@ -480,21 +559,20 @@ check((await labels(p))[0] === "book.xlsx › Run2", "a workbook sheet is listed
 await p.keyboard.press("Enter");
 await pause(p);
 check((await calls(p, "list_columns")).at(-1)[1].sheet === "Run2", "its columns are read from that sheet");
-await p.keyboard.press("Enter"); // line
+await p.keyboard.press("Enter");
 await pause(p);
-await p.keyboard.press("Enter"); // row number
+await p.keyboard.press("Enter");
 await pause(p);
 await p.keyboard.type("temp");
 await p.keyboard.press("Enter");
 await pause(p);
 check((await val(p)) === "line book.xlsx sheet=Run2 y=temp ", `the command names the sheet: ${await val(p)}`);
 
-// --- with saved styles, the picker ends with a style step ---
 p = await open();
 await p.evaluate(() => (window.__styles = ["bright", "thesis"]));
 await p.evaluate(() => window.__emit("launcher-shown"));
 await pause(p, 250);
-await p.keyboard.press("Enter"); // simple.csv
+await p.keyboard.press("Enter");
 await pause(p);
 await p.keyboard.type("hist");
 await p.keyboard.press("Enter");
@@ -508,7 +586,6 @@ await p.keyboard.press("Enter");
 await pause(p);
 check((await val(p)) === "hist simple.csv x=temp --style=thesis ", `a style ends the command: ${await val(p)}`);
 
-// --- closed while naming a style: the next start is clean (owner's bug 8) ---
 p = await open();
 await p.keyboard.press("Meta+e");
 await pause(p);
@@ -528,7 +605,6 @@ await p.keyboard.type("line simple.csv x=");
 await pause(p);
 check((await labels(p)).includes("title=") && (await p.innerHTML("#mirror")).includes("tok-type"), "…and command mode suggests and colours again");
 
-// --- ⌘P pins the launcher; files dragged onto it are picked ---
 p = await open();
 await p.keyboard.press("Meta+p");
 await pause(p);
@@ -543,12 +619,11 @@ await p.keyboard.press("Escape");
 await pause(p);
 check(!(await p.isVisible("#pin")) && (await calls(p, "set_pinned")).at(-1)[1].on === false, "Esc unpins");
 
-// --- ⌘Z / ⌘⇧Z go back and forward through typing and picker steps ---
 p = await open();
-await p.keyboard.press("Enter"); // simple.csv → type step
+await p.keyboard.press("Enter");
 await pause(p);
 await p.keyboard.type("line");
-await p.keyboard.press("Enter"); // → x step
+await p.keyboard.press("Enter");
 await pause(p);
 check((await text(p, "#stage")) === "x", "picker at the x step");
 await p.keyboard.press("Meta+z");
@@ -572,7 +647,6 @@ await p.keyboard.press("Meta+z");
 await pause(p);
 check((await val(p)) === "line simple.csv x=time", `⌘Z undoes the last burst of typing: "${await val(p)}"`);
 
-// --- a click anywhere in the launcher keeps the keyboard in the box (owner's bug) ---
 p = await open();
 await p.click("#crumb");
 await p.keyboard.type("run");
@@ -580,14 +654,12 @@ await pause(p);
 check((await val(p)) === "run", "after a click above the box, typing still goes into it");
 check((await p.getAttribute("#query", "writingsuggestions")) === "false", "macOS writing suggestions are off for the box");
 
-// --- ⇥ on a long command keeps the end in view (owner's M4 note) ---
 p = await open();
 await p.keyboard.press("Meta+e");
 await p.keyboard.type('line simple.csv x=time y=temp,pressure title="A rather long title for this plot" xlabel="Time (s)" ');
 await pause(p);
 await p.keyboard.press("Tab");
 await pause(p);
-// The box folds a long command onto more lines (up to 3) instead of hiding its start.
 const lines = await p.$eval("#query", (e) => Math.round(e.clientHeight / parseFloat(getComputedStyle(e).lineHeight)));
 check(lines >= 2 && lines <= 3, `a long command folds onto ${lines} lines`);
 const scroll = await p.$eval("#query", (e) => [e.scrollTop, e.scrollHeight - e.clientHeight]);
@@ -601,7 +673,6 @@ check(capped[0] === 3 && capped[1] >= capped[2] - 2, `a very long command stops 
 await p.screenshot({ path: `${OUT}/command-three-lines.png` });
 await p.screenshot({ path: `${OUT}/10_long_tab.png` });
 
-// --- the plot advisor (round 11): a hint under the preview, ⇥ applies it ---
 await p.keyboard.press("Escape");
 await p.evaluate(() => window.__emit("launcher-shown"));
 await pause(p, 250);
@@ -636,10 +707,8 @@ await p.keyboard.press("Enter");
 await pause(p, 300);
 check((await text(p, "#advice")).startsWith("hint: panel 1") && !(await text(p, "#advice")).includes("⇥"), "a hint without a fix has no ⇥");
 
-// --- round 12: Try it opens in one click; an option typed during the picker ---
 {
   const q = await open();
-  // The launcher opening (which may reset it) and the lesson's command arrive together.
   await q.evaluate(() => {
     window.__emit("launcher-shown");
     window.__emit("launcher-command", "line simple.csv x=time y=temp");
@@ -650,11 +719,11 @@ check((await text(p, "#advice")).startsWith("hint: panel 1") && !(await text(p, 
   const q2 = await open();
   await q2.keyboard.type("simple");
   await pause(q2);
-  await q2.keyboard.press("Enter"); // the file
+  await q2.keyboard.press("Enter");
   await pause(q2);
-  await q2.keyboard.press("Enter"); // line
+  await q2.keyboard.press("Enter");
   await pause(q2);
-  await q2.keyboard.press("Enter"); // x = row number
+  await q2.keyboard.press("Enter");
   await pause(q2);
   await q2.keyboard.type("c=");
   await pause(q2, 300);
@@ -663,7 +732,6 @@ check((await text(p, "#advice")).startsWith("hint: panel 1") && !(await text(p, 
   await q.close(); await q2.close();
 }
 
-// --- round 13: the caret on a long command; the live preview follows the text at once ---
 {
   const q = await open();
   await q.keyboard.press("Meta+e");
@@ -683,7 +751,6 @@ check((await text(p, "#advice")).startsWith("hint: panel 1") && !(await text(p, 
   const trim = await q.$eval("#mirror", (m) => m.style.paddingRight);
   check(trim !== "" && trim !== "0px", `…by narrowing itself to match (${trim})`);
   await q.screenshot({ path: `${OUT}/r13_long_command.png` });
-  // Typed, drawn small; emptied, the old drawing goes at once (owner: it stayed).
   await q.fill("#query", "line simple.csv x=time y=temp");
   await q.keyboard.type(" ");
   await pause(q, 400);
@@ -696,14 +763,13 @@ check((await text(p, "#advice")).startsWith("hint: panel 1") && !(await text(p, 
   await q.fill("#query", "line simple.csv x=time y=temp");
   await q.keyboard.type(" ");
   await pause(q, 400);
-  await q.keyboard.press("Meta+e"); // to the picker's file step
+  await q.keyboard.press("Meta+e");
   await pause(q, 100);
-  check(await q.isHidden("#live"), "the picker's file step shows no leftover drawing (owner's bug)");
+  check(await q.isHidden("#live"), "the picker's file step shows no leftover drawing");
   await q.close();
 }
 
-// --- round 14: WebKit (the Mac's web view) didn't fold a line back up when a word got
-// shorter (owner's recording: `color=` wrapped, ⌫ back to `colo`, the caret a line low). ---
+// WebKit (the Mac's web view) didn't fold a line back up when a word got shorter (`color=` wrapped, ⌫ back to `colo`, the caret a line low).
 {
   const wk = await webkit.launch();
   const q = await open("mocha", wk);
@@ -720,7 +786,6 @@ check((await text(p, "#advice")).startsWith("hint: panel 1") && !(await text(p, 
     for (let k = 0; k < 3; k++) {
       await q.keyboard.press("Backspace");
       await q.waitForTimeout(30);
-      // The box against a fresh one holding the same text: the same number of lines.
       const [box, copy] = await q.evaluate(() => {
         const box = document.querySelector("#query");
         const fresh = box.cloneNode();
@@ -741,7 +806,25 @@ check((await text(p, "#advice")).startsWith("hint: panel 1") && !(await text(p, 
   await wk.close();
 }
 
+p = await open();
+await p.evaluate(() => {
+  window.__warnings = ["history.toml was unreadable, kept as history.toml.broken-2026-11-23-235958\n/Users/me/.config/easyplots/history.toml could not be read (string values must be quoted); a new history started"];
+  window.__emit("launcher-shown");
+});
+await pause(p, 350);
+check((await text(p, "#warning")) === "history.toml was unreadable, kept as history.toml.broken-2026-11-23-235958", "a warning shows its first line");
+check((await p.$eval("#warning", (e) => e.title)).includes("string values must be quoted"), "and the rest in its tooltip");
+check(await p.$eval("#warning", (e) => e.scrollWidth <= e.clientWidth && getComputedStyle(e).whiteSpace !== "nowrap"), "the warning is not cut off");
+check(await p.$eval("#hints", (e) => e.getBoundingClientRect().height < 2 * parseFloat(getComputedStyle(e).fontSize)), "the key hints stay on one line under a warning");
+await p.keyboard.type("line simple.csv x=time y=temp + run_a.csv x=time y=temp + run_b.csv x=time y=temp + dates.csv x=time y=pressure");
+await pause(p, 500);
+await p.keyboard.type(" tmie");
+await pause(p, 500);
+await p.keyboard.press("Enter");
+await pause(p, 350);
+check(await p.$eval("#live", (e) => !e.hidden && e.getBoundingClientRect().bottom <= document.querySelector("#footer").getBoundingClientRect().top + 0.5), "the live drawing stays above the footer, with a long command, an error and a warning");
+await p.screenshot({ path: `${OUT}/21_warning.png` });
+
 await browser.close();
-server.kill();
 console.log(failures ? `${failures} FAILED` : "all passed");
 process.exit(failures ? 1 : 0);

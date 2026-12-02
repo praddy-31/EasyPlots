@@ -134,7 +134,6 @@ const MAX_VISITED: usize = 200_000;
 /// gives one panel per file). `json` says which JSON files count.
 pub fn scan(root: &Path, json: JsonFiles) -> Vec<FileEntry> {
     let mut out = Vec::new();
-    // Data files directly inside each folder, for the folder entries.
     let mut tables_in: std::collections::HashMap<PathBuf, (usize, SystemTime)> =
         std::collections::HashMap::new();
     let mut visited = 0usize;
@@ -185,7 +184,6 @@ pub fn scan(root: &Path, json: JsonFiles) -> Vec<FileEntry> {
                     e.0 += 1;
                     e.1 = e.1.max(modified);
                 }
-                // .txt only when it looks like a table (a separator in the first line).
                 if path
                     .extension()
                     .is_some_and(|e| e.eq_ignore_ascii_case("txt"))
@@ -193,7 +191,6 @@ pub fn scan(root: &Path, json: JsonFiles) -> Vec<FileEntry> {
                 {
                     continue;
                 }
-                // A workbook in the owner's data folder: one entry per sheet if several.
                 let sheets = if path
                     .extension()
                     .is_some_and(|e| WORKBOOKS.iter().any(|x| e.eq_ignore_ascii_case(x)))
@@ -300,7 +297,6 @@ pub fn from_mdfind(text: &str, home: &Path, limit: usize) -> Vec<FileEntry> {
 pub fn merge(entries: &mut Vec<FileEntry>, more: Vec<FileEntry>) {
     let known: std::collections::HashSet<PathBuf> =
         entries.iter().map(|e| e.path.clone()).collect();
-    // (A workbook found again by Spotlight is already listed, sheets and all.)
     entries.extend(more.into_iter().filter(|e| !known.contains(&e.path)));
 }
 
@@ -314,7 +310,6 @@ pub fn search<'a>(
     recent: &[String],
 ) -> Vec<&'a FileEntry> {
     let query = query.trim();
-    // Where a file stands among the recently used ones (lower = more recent).
     let used = |e: &FileEntry| {
         recent
             .iter()
@@ -347,8 +342,6 @@ pub fn search<'a>(
                 .map(|s| (e, s))
         })
         .collect();
-    // Higher score first; ties go to a recently used file, then to CSV and workbooks
-    // before JSON, then to the shorter (usually more specific) path.
     scored.sort_by(|a, b| {
         b.1.cmp(&a.1)
             .then(used(a.0).cmp(&used(b.0)))
@@ -361,8 +354,7 @@ pub fn search<'a>(
 /// A pattern like `run_*.csv` typed without its folders: the pattern in each folder
 /// whose files it matches (most matches first), written as it should be typed, e.g.
 /// `lab/tests/run_*.csv`. A folder in the pattern (`tests/run_*`) must end the file's
-/// folder. Empty for a query without `*` or `?` (owner, round 13: `run_*.csv` listed
-/// nothing, so the path had to be found through `run_a.csv` first).
+/// folder. Empty for a query without `*` or `?`.
 pub fn pattern_folders(entries: &[FileEntry], query: &str, limit: usize) -> Vec<(String, usize)> {
     let query = query.trim().trim_matches('"');
     if !query.contains(['*', '?']) {
@@ -524,14 +516,11 @@ mod tests {
     #[test]
     fn recent_files_json_last_and_folders() {
         let files = scan(&fixtures(), JsonFiles::All);
-        // A folder holding two or more data files is listed, with a slash.
         assert!(files.iter().any(|f| f.display == "runs/"));
-        // The files of the latest commands lead an empty search, in that order.
         let recent = vec!["garden.csv".to_owned(), "heating.csv".to_owned()];
         let hits = search(&files, "", 5, &recent);
         assert_eq!(hits[0].display, "garden.csv");
         assert_eq!(hits[1].display, "heating.csv");
-        // JSON comes after everything else.
         let all = search(&files, "", 1000, &[]);
         let first_json = all.iter().position(|f| is_json(&f.path)).unwrap();
         assert!(all[first_json..].iter().all(|f| is_json(&f.path)));
@@ -552,7 +541,6 @@ mod tests {
         assert_eq!(names(JsonFiles::All).len(), 3);
         assert_eq!(names(JsonFiles::Tables), ["rows.json"]);
         assert_eq!(names(JsonFiles::Known), ["notes.json", "rows.json"]);
-        // The test's own folder in the system's temp place.
         let _ = std::fs::remove_dir_all(&root);
     }
 }

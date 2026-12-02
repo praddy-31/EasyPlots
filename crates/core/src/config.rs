@@ -1,4 +1,4 @@
-//! `config.toml`: the owner's settings (see `docs/SPEC.md` §2). Every key is optional;
+//! `config.toml`: the user's settings (see `docs/SPEC.md` §2). Every key is optional;
 //! anything missing uses the default below.
 
 use std::path::{Path, PathBuf};
@@ -134,8 +134,6 @@ impl Default for Output {
 impl Default for StyleConfig {
     fn default() -> Self {
         StyleConfig {
-            // Screen look by default (owner, 2026-11-12: all their figures use it);
-            // `paper` is one setting away for journals.
             theme: "light".into(),
             font: "auto".into(),
             font_size: 10.0,
@@ -217,12 +215,7 @@ impl Config {
         if path.exists() {
             return Ok(false);
         }
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)
-                .map_err(|e| Error::new(format!("cannot create {}: {e}", dir.display())))?;
-        }
-        std::fs::write(path, DEFAULT_TOML)
-            .map_err(|e| Error::new(format!("cannot write {}: {e}", path.display())))?;
+        crate::write_atomically(path, DEFAULT_TOML)?;
         Ok(true)
     }
 
@@ -431,7 +424,6 @@ mod tests {
 
     #[test]
     fn spec_example_parses() {
-        // The example from docs/SPEC.md §2, so the doc and the code can't drift apart.
         let spec = include_str!("../../../docs/SPEC.md");
         let section = spec.find("## 2. `config.toml`").unwrap();
         let start = section + spec[section..].find("```toml\n").unwrap() + 8;
@@ -459,7 +451,6 @@ mod tests {
     #[test]
     fn launcher_settings_are_checked() {
         assert!(Config::parse("[launcher]\nopacity = 1.5\n").is_err());
-        // No floor for readability (Settings warns instead), and blur as on/off or a number.
         assert_eq!(
             Config::parse("[launcher]\nopacity = 0.1\n")
                 .unwrap()

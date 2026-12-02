@@ -1,6 +1,3 @@
-//! Everything drawn on top of the data that isn't data: shaded spans, shapes, reference
-//! lines, marks from analysis (peaks, onsets, crossings) and notes.
-
 use super::*;
 
 /// `span=` / `yspan=`: light shaded regions behind everything.
@@ -28,7 +25,6 @@ pub(super) fn draw_spans(
             );
         }
     }
-    // yspan2= on the right axis's scale.
     let right = panel.yspans2.iter().filter_map(|r| sy2.map(|s| (s, r)));
     for (s, (a, b)) in panel.yspans.iter().map(|r| (sy, r)).chain(right) {
         let (y0, y1) = (s.map(*a), s.map(*b));
@@ -225,10 +221,7 @@ pub(super) fn draw_mark_lines(
     }
 }
 
-/// Whether the straight line from `a` to `b` passes through box `r` (left, top, right,
-/// bottom).
 fn segment_hits(a: (f64, f64), b: (f64, f64), r: (f64, f64, f64, f64)) -> bool {
-    // Liang–Barsky: narrow the part of the segment (t0..t1) that lies inside each edge.
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
     for (p, q) in [
@@ -256,11 +249,8 @@ fn segment_hits(a: (f64, f64), b: (f64, f64), r: (f64, f64, f64, f64)) -> bool {
     true
 }
 
-/// Points on the page, joined in order.
 type Polyline = Vec<(f64, f64)>;
 
-/// The panel's drawn lines (as points on the page) and its markers, for labels to keep
-/// clear of.
 fn drawn_curves(
     panel: &Panel,
     sx: &Scale,
@@ -323,7 +313,6 @@ pub(super) fn draw_mark_points(
     let cap = text::cap_height(font, tfs);
     let r = style.marker_size * 1.4 + 1.5;
     let gap = 2.0;
-    // Placed labels as (left, top, right, bottom), after the legend and the inset.
     let mut taken: Vec<(f64, f64, f64, f64)> = covered
         .iter()
         .map(|c| (c.x, c.y, c.right(), c.bottom()))
@@ -337,7 +326,6 @@ pub(super) fn draw_mark_points(
                 .iter()
                 .all(|t| b.2 <= t.0 || b.0 >= t.2 || b.3 <= t.1 || b.1 >= t.3)
     };
-    // The rings first, so that no label covers any ring.
     let mut rings: Vec<(f64, f64, &str, Color)> = Vec::new();
     for m in &panel.marks {
         let Mark::Point {
@@ -373,7 +361,6 @@ pub(super) fn draw_mark_points(
     };
     let pad = style.line_width + 1.0;
     let dot = style.marker_size / 2.0 + 1.0;
-    // How much drawn data a label at `b` would cover: curves passing through, then markers.
     let covered = |b: (f64, f64, f64, f64)| -> usize {
         let wide = (b.0 - pad, b.1 - pad, b.2 + pad, b.3 + pad);
         let crossing = lines
@@ -394,15 +381,13 @@ pub(super) fn draw_mark_points(
             .count();
         crossing * 1000 + under
     };
-    // Then each label, in its curve's colour.
     for (px, py, label, color) in rings {
         if label.is_empty() {
             continue;
         }
         let w = text::width(font, label, tfs);
-        // Diagonal places start at the corners of the ring's square.
         let d = r;
-        // Boxes (left, top, right, bottom) above, below, right and left of the ring.
+        // In order of preference: of equal places `min_by_key` keeps the first.
         let places = [
             (px - w / 2.0, py - r - gap - cap, px + w / 2.0, py - r - gap),
             (px - w / 2.0, py + r + gap, px + w / 2.0, py + r + gap + cap),
@@ -418,7 +403,6 @@ pub(super) fn draw_mark_points(
                 px - r - gap,
                 py + cap / 2.0,
             ),
-            // The diagonals: beside the ring's corners.
             (px + d, py - d - cap, px + d + w, py - d),
             (px - d - w, py - d - cap, px - d, py - d),
             (px + d, py + d, px + d + w, py + d + cap),
@@ -429,15 +413,12 @@ pub(super) fn draw_mark_points(
             .copied()
             .filter(|b| clear(*b, &taken))
             .collect();
-        // `min_by_key` keeps the first of equals, so above still wins when nothing is in
-        // the way.
         let b = free
             .iter()
             .copied()
             .min_by_key(|b| covered(*b))
             .unwrap_or(places[0]);
         taken.push(b);
-        // A thin halo in the background colour keeps the label readable over a line.
         let _ = write!(
             out,
             "\n<g fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\" stroke-linejoin=\"round\" paint-order=\"stroke\">",
@@ -557,7 +538,6 @@ pub(super) fn draw_ref_labels(
         |v: f64, lo: f64, hi: f64| v.is_finite() && v >= lo.min(hi) - 0.5 && v <= lo.max(hi) + 0.5;
     let mut text = String::new();
     for l in &panel.ref_labels {
-        // hline2= / yspan2= labels on the right axis's scale.
         let sy = match (l.second, sy2) {
             (true, Some(s)) => s,
             (true, None) => continue,
@@ -629,8 +609,6 @@ pub(super) fn draw_notes(
             continue;
         }
         let w = mathtext::width(font, &note.text, tfs);
-        // Text goes towards the middle sideways, and above the point unless that leaves
-        // the plot.
         let right = px < plot.x + plot.w / 2.0;
         let above = py - 28.0 - cap > plot.y;
         let mut tx = if right { px + 30.0 } else { px - 30.0 };
@@ -649,7 +627,6 @@ pub(super) fn draw_notes(
             if right { "start" } else { "end" },
             &note.text,
         );
-        // The arrow starts under (or over) the near end of the text.
         let sx0 = if right {
             tx + w.min(8.0)
         } else {
@@ -705,7 +682,6 @@ pub(super) fn corner_notes<'a>(
         LegendPos::TopRight,
         LegendPos::BottomLeft,
     ];
-    // Where the automatic notes go: the corner whose box covers the fewest data points.
     let auto: Vec<&str> = panel
         .notes
         .iter()
@@ -760,7 +736,6 @@ pub(super) fn corner_notes<'a>(
         }
         let top = matches!(corner, LegendPos::TopLeft | LegendPos::TopRight);
         let right = matches!(corner, LegendPos::TopRight | LegendPos::BottomRight);
-        // A legend fixed in the same corner comes first; the notes go past it.
         let legend_here = has_legend(panel) && panel.legend == corner;
         let skip = if legend_here {
             legend_size(panel, style).1 + 4.0
@@ -770,8 +745,6 @@ pub(super) fn corner_notes<'a>(
         let count = notes.len();
         for (k, text) in notes.into_iter().enumerate() {
             let w = mathtext::width(font, text, tfs);
-            // Read top to bottom in every corner: at the bottom the first line is the
-            // furthest from the edge.
             let row = if top { k } else { count - 1 - k };
             let step = skip + line * row as f64;
             let baseline = if top {

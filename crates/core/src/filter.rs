@@ -79,7 +79,6 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, std::ops::Range<usize>)>, String> {
                     .position(|x| *x == c)
                     .ok_or_else(|| format!("missing closing {c}"))?;
                 let text: String = cs[i + 1..i + 1 + end].iter().collect();
-                // Backticks name a column; quotes are text values.
                 out.push((
                     if c == '`' {
                         Tok::Word(text)
@@ -391,7 +390,7 @@ mod tests {
         assert_eq!(rows("site == 'north'"), [true, false, true]);
         assert_eq!(rows("site != 'north' or temp < 20"), [true, true, false]);
         assert_eq!(rows("not (temp > 20)"), [true, false, false]);
-        assert_eq!(rows("`Voltage (V)` > 1.2"), [false, true, false]); // missing never matches
+        assert_eq!(rows("`Voltage (V)` > 1.2"), [false, true, false]);
         assert_eq!(rows("day >= 2026-02-01"), [false, true, true]);
         assert_eq!(rows("TEMP = 18"), [true, false, false]);
         assert_eq!(rows("temp/t > 10"), [true, true, false]);

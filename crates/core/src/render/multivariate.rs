@@ -1,6 +1,3 @@
-//! Drawing several variables together: lines, markers, areas, bars, bands, error bars,
-//! heatmaps, contours, the numbers written on them, and polar plots.
-
 use super::*;
 
 pub(super) fn draw_line(out: &mut String, s: &Series, sx: &Scale, sy: &Scale) {
@@ -113,7 +110,6 @@ pub(super) fn decimate(xs: &[f64], ys: &[f64], sx: &Scale, sy: &Scale) -> Vec<Op
 
 pub(super) fn draw_markers(out: &mut String, s: &Series, sx: &Scale, sy: &Scale, size: f64) {
     let mut d = String::with_capacity(s.x.len().min(20_000) * 40);
-    // Markers closer than 0.2 pt to one already drawn would be hidden under it anyway.
     let mut drawn = std::collections::HashSet::new();
     for (x, y) in s.x.iter().zip(&s.y) {
         let (px, py) = (sx.map(*x), sy.map(*y));
@@ -156,7 +152,6 @@ pub(super) fn draw_colored_markers(
         };
         marker_path(&mut paths[shade], s.marker, px, py, size);
     }
-    // Missing values first, so that coloured points lie on top of them.
     let grey = Color(160, 160, 160);
     if !paths[SHADES].is_empty() {
         write_marker_path(out, &paths[SHADES], s.marker, grey, s.alpha, size);
@@ -178,7 +173,6 @@ pub(super) fn write_marker_path(
     size: f64,
 ) {
     if marker.is_outline() {
-        // Open shapes get a slightly thinner outline than the cross and plus.
         let w = if matches!(marker, Marker::Cross | Marker::Plus) {
             0.25
         } else {
@@ -204,8 +198,6 @@ pub(super) fn write_marker_path(
 /// Append one marker centred on (x, y); `size` is roughly its diameter in points.
 pub(super) fn marker_path(d: &mut String, marker: Marker, x: f64, y: f64, size: f64) {
     if marker.solid() != marker {
-        // An open shape: the filled one's outline, a little smaller so that with its
-        // stroke it covers the same area.
         marker_path(d, marker.solid(), x, y, size * 0.85);
         return;
     }
@@ -413,7 +405,6 @@ pub(super) fn draw_bars(
         } else {
             -slot / 2.0 + each * k as f64
         };
-        // One path per colour (`highlight=` colours bars one by one).
         let mut paths: Vec<(Color, String)> = Vec::new();
         for (i, (x, y)) in s.x.iter().zip(&s.y).enumerate() {
             if !(x.is_finite() && y.is_finite()) {
@@ -504,7 +495,6 @@ pub(super) fn draw_error_bars(
     style: &Style,
 ) {
     let cap = style.marker_size * 0.45;
-    // On bars side by side: at the middle of this series' bar, not of the group.
     let dx = bar_offset(panel, s);
     let mut d = String::new();
     for (i, (x, y)) in s.x.iter().zip(&s.y).enumerate() {
@@ -558,7 +548,6 @@ pub(super) fn draw_error_bars(
     if d.is_empty() {
         return;
     }
-    // On a bar the error bar is in the text colour, so it shows against the fill.
     let colour = if s.kind == PlotKind::Bar {
         style.foreground
     } else {
@@ -592,7 +581,6 @@ pub(super) fn draw_heatmap(
             let shade = (zfrac(panel, v).clamp(0.0, 1.0) * 255.0).round() as u8;
             let (x0, x1) = (sx.map(x - 0.5), sx.map(x + 0.5));
             let (y0, y1) = (sy.map(y - 0.5), sy.map(y + 0.5));
-            // A hair of overlap hides seams between cells.
             let _ = write!(
                 by_shade.entry(shade).or_default(),
                 "M{} {}H{}V{}H{}Z",
@@ -678,7 +666,6 @@ pub(super) fn draw_values(
             if !(px.is_finite() && py.is_finite()) || px < plot.x - 1.0 || px > plot.right() + 1.0 {
                 continue;
             }
-            // (down, up)
             let err = s
                 .yerr_at(i)
                 .filter(|(d, u)| d.is_finite() && u.is_finite() && !s.band);
@@ -701,7 +688,6 @@ pub(super) fn draw_values(
                 let above =
                     err.map_or(py - style.marker_size * 0.5, |(_, u)| sy.map(y + u).min(py));
                 let ty = above - gap;
-                // No room above the plot: under the point instead.
                 let ty = if ty - cap < plot.y {
                     err.map_or(py + style.marker_size * 0.5, |(d, _)| sy.map(y - d).max(py))
                         + gap
@@ -772,7 +758,6 @@ pub(super) fn value_body(v: f64, f: &NumberFormat) -> String {
         None => short_number(v),
         Some(d) => {
             let unit = 10f64.powi(-(d as i32));
-            // Decided on the written digits: 0.5 with no decimals rounds to an even "0".
             let written = format!("{v:.d$}");
             let zero = written
                 .trim_start_matches('-')
@@ -893,7 +878,6 @@ pub(super) fn draw_contour(
             }
             if !d.is_empty() {
                 let c = panel.cmap.at(zfrac(panel, mid)).hex();
-                // A thin stroke of the same colour closes hairline gaps between pieces.
                 let _ = write!(
                     out,
                     "\n<path d=\"{d}\" fill=\"{c}\" stroke=\"{c}\" stroke-width=\"0.3\" stroke-linejoin=\"round\"/>"
@@ -1011,7 +995,6 @@ pub(super) fn draw_polar(
             .1
             .unwrap_or(if rmax_data > 0.0 { rmax_data } else { 1.0 }),
     );
-    // The outer ring is the first tick at or above the largest radius.
     let mut rt = ticks::linear(rlo, rhi, 4);
     let step = match rt.major.as_slice() {
         [a, b, ..] => b - a,
@@ -1029,7 +1012,6 @@ pub(super) fn draw_polar(
         let f = (r - rlo) / (rmax - rlo) * radius;
         (cx + f * a.cos(), cy - f * a.sin())
     };
-    // Rings and spokes.
     let mut grid = String::new();
     for r in rt.major.iter().filter(|r| **r > rlo && **r < rmax) {
         let f = (r - rlo) / (rmax - rlo) * radius;
@@ -1122,7 +1104,6 @@ pub(super) fn draw_polar(
         n(radius),
         n(style.axis_width)
     );
-    // Angle labels around the edge, radius labels along the 22.5° line.
     let cap = text::cap_height(font, tfs);
     const PI_LABELS: [&str; 8] = ["0", "π/4", "π/2", "3π/4", "π", "5π/4", "3π/2", "7π/4"];
     for (k, pi_label) in PI_LABELS.iter().enumerate() {
@@ -1186,10 +1167,8 @@ pub(super) fn draw_polar(
         };
         let mut p = panel.clone();
         if p.legend != LegendPos::Out {
-            // The corners of the square are free of data.
             p.legend = LegendPos::TopRight;
         }
-        // Outside: beyond the angle labels.
         let corner = if p.legend == LegendPos::Out {
             Rect::new(plot.x, plot.y, plot.w + tfs * 2.2, plot.h)
         } else {

@@ -1,6 +1,3 @@
-//! Choosing and reading columns: which column is x and which are y, calculated columns,
-//! row filters, splitting a layer into groups (`by=`) and summarising groups (`stat=`).
-
 use super::*;
 
 pub(super) fn axis_kind_name(k: AxisKind) -> &'static str {
@@ -26,7 +23,6 @@ pub(super) fn choose_columns(
         .map(|name| column_or_calc(table, name).map(|c| (c, name.span.clone())))
         .collect::<Result<_, _>>()?;
 
-    // A histogram counts the values of y (or of x, if only x is given).
     if matches!(layer.kind, PlotKind::Hist | PlotKind::Kde) {
         if ys.is_empty()
             && let (Some(c), Some(name)) = (x, &layer.x)
@@ -46,7 +42,6 @@ pub(super) fn choose_columns(
     let x = match (x, ys.is_empty()) {
         (Some(Col::Index(i)), _) => XValues::Column(i),
         (Some(Col::Calc { values, .. }), _) => XValues::Calc(values),
-        // A box plot of all columns, unless the first one names groups.
         (None, true)
             if matches!(
                 layer.kind,
@@ -55,7 +50,6 @@ pub(super) fn choose_columns(
         {
             XValues::Index
         }
-        // Nothing chosen: first column on x (if there are at least two), numbers on y.
         (None, true) if table.columns.len() >= 2 => XValues::Column(0),
         (None, _) => XValues::Index,
     };
@@ -173,7 +167,6 @@ pub fn column(table: &Table, name: &Spanned<String>) -> Result<usize, Error> {
     } else {
         String::new()
     };
-    // Every name made up: the file was read without a header row.
     if table
         .columns
         .iter()
@@ -200,14 +193,51 @@ pub(super) fn describe_columns(table: &Table) -> String {
         .join(", ")
 }
 
-/// How a summary's error bars are worked out (`err=` with `stat=`).
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Spread {
     Sd,
     Sem,
     Ci95,
-    /// From the lower to the upper quartile (the middle half of the values).
     Iqr,
+}
+
+/// How far an error bar reaches below and above its mean or median.
+struct ErrBars {
+    down: f64,
+    up: f64,
+}
+
+const NO_BARS: ErrBars = ErrBars {
+    down: f64::NAN,
+    up: f64::NAN,
+};
+
+impl Spread {
+    /// The sd describes spread around a mean; a median's partner is the quartiles.
+    fn usual_for(stat: Stat) -> Spread {
+        match stat {
+            Stat::Mean => Spread::Sd,
+            Stat::Median => Spread::Iqr,
+        }
+    }
+
+    fn bars(self, mid: f64, s: &data::Stats, values: &[f64]) -> ErrBars {
+        let even = |half: f64| ErrBars {
+            down: half,
+            up: half,
+        };
+        let sem = s.sd / (s.n as f64).sqrt();
+        match self {
+            Spread::Sd => even(s.sd),
+            Spread::Sem => even(sem),
+            Spread::Ci95 => even(t95(s.n - 1) * sem),
+            // A mean can lie outside the middle half: no bar on that side then.
+            Spread::Iqr => BoxStats::of(0.0, values).map_or(NO_BARS, |b| ErrBars {
+                down: (mid - b.q1).max(0.0),
+                up: (b.q3 - mid).max(0.0),
+            }),
+        }
+    }
 }
 
 /// Student's t for a two-sided 95% interval with `df` degrees of freedom.
@@ -476,11 +506,7 @@ pub(super) fn summarise(
         ));
     }
     let spread = match first.err.as_slice() {
-        // The sd describes spread around a mean; a median's partner is the quartiles.
-        [] => Some(match stat {
-            Stat::Mean => Spread::Sd,
-            Stat::Median => Spread::Iqr,
-        }),
+        [] => Some(Spread::usual_for(stat)),
         [e] => match e.value.to_ascii_lowercase().as_str() {
             "sd" | "std" | "stdev" => Some(Spread::Sd),
             "sem" | "se" => Some(Spread::Sem),
@@ -510,8 +536,7 @@ pub(super) fn summarise(
         ));
     }
     let ys = &first.y;
-    // Every file is averaged into the same values: they must measure the same thing
-    // (owner, 2026-11-15: temp and pressure were averaged together).
+    // All files are averaged into the same values, so they must measure the same thing.
     for l in &p.layers[1..] {
         let same = l.y.len() == ys.len()
             && l.y
@@ -537,13 +562,9 @@ pub(super) fn summarise(
         }
     }
     let mut groups: Vec<String> = Vec::new();
-    // One series per y column, or per (by= group, y column): its key and the layer it
-    // came from (for its label and colour).
     let mut keys: Vec<(Option<String>, usize)> = Vec::new();
     let mut key_layer: Vec<usize> = Vec::new();
-    // values[key][g]: the numbers of one series in x group g.
     let mut values: Vec<Vec<Vec<f64>>> = Vec::new();
-    // Every x= column holds numbers: the groups are put in numeric order afterwards.
     let mut numeric_x = first.x.is_some();
     for (li, layer) in p.layers.iter().enumerate() {
         let path = lookup.resolve(&layer.file)?;
@@ -559,8 +580,6 @@ pub(super) fn summarise(
             let col = &table.columns[column(&table, &g.column)?].data;
             rows.retain(|&r| group_value(col, r).as_deref() == Some(g.value.as_str()));
         }
-        // The group of each row: a value of x=, or the file (its label, else its name; a
-        // by= layer's label names its group, not the file).
         let file_group = match layer.group {
             None => layer.label.first().cloned(),
             Some(_) => None,
@@ -612,8 +631,7 @@ pub(super) fn summarise(
             }
         }
     }
-    // Numbers in numeric order, not in the order first seen (owner, round 13: two files
-    // with different x steps gave an axis running 0…20, then 0.5…15.5).
+    // Numeric order, or files with different x steps give a jumbled axis.
     let x_numbers: Option<Vec<f64>> = numeric_x
         .then(|| groups.iter().map(|g| g.parse::<f64>().ok()).collect())
         .flatten();
@@ -640,7 +658,6 @@ pub(super) fn summarise(
             first.file.span.clone(),
         ));
     }
-    // Nothing to average: one value in every group (one file, one row per x).
     let most = values.iter().flatten().map(Vec::len).max().unwrap_or(0);
     if most <= 1 {
         return Err(Error::at(
@@ -664,27 +681,21 @@ pub(super) fn summarise(
                 .to_owned(),
         );
     }
-    // Files averaged at each x (`line run_*.csv x=t stat=mean`): name them.
     let files: Vec<String> = if first.x.is_some() && !by_groups && p.layers.len() > 1 {
         p.layers
             .iter()
             .map(|l| {
-                l.label
-                    .first()
-                    .cloned()
-                    // The file's name only, not the folders (owner, round 13).
-                    .unwrap_or_else(|| {
-                        std::path::Path::new(&l.file.value).file_stem().map_or_else(
-                            || l.file.value.clone(),
-                            |n| n.to_string_lossy().into_owned(),
-                        )
-                    })
+                l.label.first().cloned().unwrap_or_else(|| {
+                    std::path::Path::new(&l.file.value).file_stem().map_or_else(
+                        || l.file.value.clone(),
+                        |n| n.to_string_lossy().into_owned(),
+                    )
+                })
             })
             .collect()
     } else {
         Vec::new()
     };
-    // The table: the group names, then per y column its value and its error.
     let group_name = first
         .x
         .as_ref()
@@ -692,8 +703,6 @@ pub(super) fn summarise(
         .to_owned();
     let mut columns = vec![data::Column {
         name: group_name.clone(),
-        // Along a number line (line, scatter…), numbers stay numbers so the spacing is
-        // true; bars and boxes keep one slot per value.
         data: match &x_numbers {
             Some(xs)
                 if !matches!(
@@ -711,7 +720,6 @@ pub(super) fn summarise(
     let mut y_names = Vec::new();
     for (ki, (group, k)) in keys.iter().enumerate() {
         let y = &ys[*k];
-        // The column's name: the y column, or its group (and the column, with several).
         let mut name = match group {
             None => y.value.clone(),
             Some(g) if ys.len() == 1 => g.clone(),
@@ -725,32 +733,18 @@ pub(super) fn summarise(
             span: y.span.clone(),
         });
         let mut centre = Vec::new();
-        let mut spreads = Vec::new();
-        // Quartile bars: how far down the lower quartile is (`spreads` is then how far
-        // up the upper one is).
-        let mut lows = Vec::new();
+        let mut bars = Vec::new();
         for g in 0..groups.len() {
-            let st = values[ki].get(g).and_then(|v| data::Stats::of(v));
+            let group = values[ki].get(g).map_or(&[][..], Vec::as_slice);
+            let st = data::Stats::of(group);
             let mid = st.map_or(f64::NAN, |s| match stat {
                 Stat::Mean => s.mean,
                 Stat::Median => s.median,
             });
             centre.push(mid);
-            let quartiles = values[ki]
-                .get(g)
-                .and_then(|v| BoxStats::of(0.0, v))
-                .map(|b| (b.q1, b.q3));
-            spreads.push(st.map_or(f64::NAN, |s| {
-                let sem = s.sd / (s.n as f64).sqrt();
-                match spread {
-                    Some(Spread::Sd) | None => s.sd,
-                    Some(Spread::Sem) => sem,
-                    Some(Spread::Ci95) => t95(s.n - 1) * sem,
-                    // A mean can lie outside the middle half: no bar on that side then.
-                    Some(Spread::Iqr) => quartiles.map_or(f64::NAN, |(_, q3)| (q3 - mid).max(0.0)),
-                }
+            bars.push(st.map_or(NO_BARS, |s| {
+                spread.unwrap_or(Spread::Sd).bars(mid, &s, group)
             }));
-            lows.push(quartiles.map_or(f64::NAN, |(q1, _)| (mid - q1).max(0.0)));
         }
         columns.push(data::Column {
             name: name.clone(),
@@ -759,7 +753,7 @@ pub(super) fn summarise(
         let err_name = format!("{name} error");
         columns.push(data::Column {
             name: err_name.clone(),
-            data: ColumnData::Number(spreads),
+            data: ColumnData::Number(bars.iter().map(|b| b.up).collect()),
         });
         let err_span = first.err.first().map_or(y.span.clone(), |e| e.span.clone());
         err_names.push(Spanned {
@@ -770,7 +764,7 @@ pub(super) fn summarise(
             let low_name = format!("{name} error low");
             columns.push(data::Column {
                 name: low_name.clone(),
-                data: ColumnData::Number(lows),
+                data: ColumnData::Number(bars.iter().map(|b| b.down).collect()),
             });
             err_low_names.push(Spanned {
                 value: low_name,
@@ -804,8 +798,6 @@ pub(super) fn summarise(
     layer.every = 1;
     layer.clip = None;
     layer.read = ReadOptions::default();
-    // Per-file labels named the groups; the legend names the y columns, or with by= the
-    // groups (with the colours, markers and dashes given for them).
     if by_groups {
         let of = |ki: usize| &p.layers[key_layer[ki]];
         layer.label = (0..keys.len())
@@ -856,8 +848,7 @@ pub(super) fn summarise(
         };
         out.ylabel = Some(format!("{} ({}{of}{what})", ys[0].value, stat.name()));
     }
-    // `summary` describes the measurements, not the bar heights: N and mean ± sd of
-    // each group's raw values under its name, as box plots do (owner, 2026-11-15).
+    // N and mean ± sd of the raw values, not of the bar heights.
     let mut notes = Vec::new();
     if p.stats {
         out.stats = false;

@@ -1,11 +1,8 @@
-//! macOS only: the launcher as a *panel*, the kind of window Spotlight and Raycast use.
-//!
 //! A normal window makes the whole app active when it takes the keyboard. Window managers
 //! such as AeroSpace react to that: they jump to the workspace (or display) where the app
 //! last had a window, and with Settings open they jump to Settings. A *non-activating panel*
 //! takes the keyboard without making EasyPlots the active app, so the app you were in stays
-//! in front and nothing else moves. The panel is also placed on the display with the mouse
-//! pointer, because a hidden window otherwise reopens on whichever display it was last on.
+//! in front and nothing else moves.
 
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSEvent, NSScreen, NSView, NSWindow, NSWindowStyleMask};
@@ -30,7 +27,6 @@ mod class {
     }
 }
 
-/// Turn the launcher window into a non-activating panel (once, at start-up).
 pub fn setup(app: &AppHandle) {
     let Some(window) = app.get_webview_window(LAUNCHER) else {
         return;
@@ -42,7 +38,6 @@ pub fn setup(app: &AppHandle) {
     if let Err(e) = panel.add_style_mask(NSWindowStyleMask::NonactivatingPanel) {
         crate::windows::warn(app, format!("launcher panel: {e}"));
     }
-    // Above normal windows; joins whichever Space is active, also next to full-screen apps.
     panel.set_level(tauri_nspanel::PanelLevel::Floating.value());
     panel.set_collection_behavior(
         CollectionBehavior::new()
@@ -54,8 +49,6 @@ pub fn setup(app: &AppHandle) {
     panel.set_hides_on_deactivate(false);
 }
 
-/// Size the launcher and place it: on the display under the mouse pointer when `follow_mouse`
-/// (opening), else on the display it is on (growing for a preview and back).
 pub fn place(app: &AppHandle, size: (f64, f64), anchor_height: f64, follow_mouse: bool) {
     let app2 = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -102,7 +95,6 @@ fn screen_under_mouse(mtm: MainThreadMarker) -> Option<objc2::rc::Retained<NSScr
         .or_else(|| NSScreen::mainScreen(mtm))
 }
 
-/// Show the launcher in front with the keyboard, without making EasyPlots the active app.
 pub fn show(app: &AppHandle) {
     let app2 = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -119,9 +111,8 @@ pub fn show(app: &AppHandle) {
         };
         panel.order_front_regardless();
         panel.make_key_window();
-        // The keyboard must go to the web view (the page with the text box), not to the
-        // window's outer view: `show_and_make_key` picks the outer one, so the launcher was
-        // in front but typing went nowhere (owner's test).
+        // The keyboard must go to the web view, not to the window's outer view:
+        // `show_and_make_key` picks the outer one, so typing went nowhere.
         if let Some(window) = app2.get_webview_window(LAUNCHER) {
             let _ = window.with_webview(|wv| {
                 // SAFETY: on macOS these are the WKWebView and its NSWindow, alive while the
@@ -138,9 +129,6 @@ pub fn show(app: &AppHandle) {
     });
 }
 
-/// After hiding the launcher: if something made EasyPlots the active app (the Save dialog,
-/// the colour panel) and Settings is closed, hide the app so the previous app gets the
-/// keyboard back. Normally the panel never activates the app and there is nothing to do.
 pub fn give_back_focus(app: &AppHandle) {
     let _ = app.run_on_main_thread(move || {
         let Some(mtm) = MainThreadMarker::new() else {

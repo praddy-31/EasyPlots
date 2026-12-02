@@ -1,9 +1,3 @@
-//! Choosing where axis ticks go and how their labels read.
-//!
-//! Numbers use "nice" steps (1, 2, 2.5 or 5 times a power of ten). Very large or very small
-//! values get a shared `×10ⁿ` factor instead of long labels. Dates step by calendar units
-//! (seconds up to years) and move the shared part (e.g. the year) into an offset label.
-
 use chrono::{Datelike, NaiveDate, NaiveDateTime};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -30,9 +24,6 @@ pub fn linear(lo: f64, hi: f64, target: usize) -> Ticks {
     let span = hi - lo;
     let (mut step, mut mantissa) = nice_step(span / target.max(1) as f64);
     let count = |step: f64| ((hi / step + 1e-9).floor() - (lo / step - 1e-9).ceil()) as i64 + 1;
-    // The step is rounded up, so a narrow axis can end up with one tick (range 3.7–34 in
-    // thirds: step 20, only "20"). Like matplotlib, keep at least two, stepping down one
-    // nice value at a time (… 10 → 5 → 2.5 → 2 → 1 …) so a short axis isn't crowded.
     while count(step) < 2 && span > 0.0 && step.is_finite() {
         (step, mantissa) = if mantissa == 1.0 {
             (step / 2.0, 5.0)
@@ -72,7 +63,6 @@ pub fn stepped(lo: f64, hi: f64, step: f64, from: f64) -> Ticks {
     let first = ((lo - from) / step - 1e-9).ceil() as i64;
     let last = ((hi - from) / step + 1e-9).floor() as i64;
     let major: Vec<f64> = (first..=last).map(at).collect();
-    // Minor ticks split each step like the automatic ones (quarters for 2, 20…; else fifths).
     let mantissa = step / 10f64.powf(step.log10().floor());
     let subdivisions: i64 = if (mantissa - 2.0).abs() < 1e-9 { 4 } else { 5 };
     let minor_step = step / subdivisions as f64;
@@ -84,8 +74,6 @@ pub fn stepped(lo: f64, hi: f64, step: f64, from: f64) -> Ticks {
     labelled(major, minor, step, lo, hi)
 }
 
-/// Labels for number ticks: as few decimals as needed, and a shared `×10ⁿ` for very large
-/// or very small values.
 fn labelled(major: Vec<f64>, minor: Vec<f64>, step: f64, lo: f64, hi: f64) -> Ticks {
     let max_abs = lo.abs().max(hi.abs());
     let power = if max_abs > 0.0 {
@@ -193,12 +181,10 @@ fn nice_step(raw: f64) -> (f64, f64) {
     (mag * 10.0, 1.0)
 }
 
-/// Snap values like 0.30000000000000004 and -0.0 to clean numbers.
 fn clean(v: f64, step: f64) -> f64 {
     if v.abs() < step * 1e-9 { 0.0 } else { v }
 }
 
-/// The fewest decimals that show every tick value exactly.
 fn decimals_for(values: &[f64], step: f64) -> usize {
     let start = (-step.log10().floor()).max(0.0) as usize;
     (start..12)
@@ -213,7 +199,6 @@ fn decimals_for(values: &[f64], step: f64) -> usize {
 
 pub fn format_number(v: f64, decimals: usize) -> String {
     let s = format!("{v:.decimals$}");
-    // "-0" and "-0.00" read as zero.
     let s = if s
         .trim_start_matches('-')
         .chars()
@@ -225,8 +210,6 @@ pub fn format_number(v: f64, decimals: usize) -> String {
     };
     s.replace('-', &MINUS.to_string())
 }
-
-// ---- dates ----
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Unit {
@@ -358,7 +341,6 @@ pub fn dates(lo: f64, hi: f64, target: usize) -> Ticks {
         }
     }
 
-    // Judge "same year/day" from the labelled ticks, not the padded axis ends.
     let first = to_dt(major.first().copied().unwrap_or(lo));
     let last = to_dt(major.last().copied().unwrap_or(hi));
     let same_year = first.year() == last.year();
@@ -394,11 +376,9 @@ mod tests {
 
     #[test]
     fn a_narrow_axis_keeps_two_ticks() {
-        // 3.7–34 in thirds rounds the step up to 20: only "20" would be left.
         assert_eq!(linear(3.7, 34.0, 3).major, vec![10.0, 20.0, 30.0]);
         assert_eq!(linear(0.2, 0.9, 3).major.len(), 3);
         assert!(linear(4.1, 4.9, 3).major.len() >= 2);
-        // A wide one is left alone.
         assert_eq!(
             linear(0.0, 100.0, 5).major,
             vec![0.0, 20.0, 40.0, 60.0, 80.0, 100.0]
@@ -410,12 +390,10 @@ mod tests {
         let t = stepped(0.0, 100.0, 20.0, 0.0);
         assert_eq!(t.major, vec![0.0, 20.0, 40.0, 60.0, 80.0, 100.0]);
         assert_eq!(t.labels, vec!["0", "20", "40", "60", "80", "100"]);
-        assert_eq!(t.minor.len(), 15); // quarters of each 20, majors left out
-        // From a lower limit that isn't a multiple of the step.
+        assert_eq!(t.minor.len(), 15);
         let t = stepped(3.0, 10.0, 2.5, 3.0);
         assert_eq!(t.major, vec![3.0, 5.5, 8.0]);
         assert_eq!(t.labels, vec!["3.0", "5.5", "8.0"]);
-        // Too fine a step is widened instead of drawing thousands of ticks.
         assert!(stepped(0.0, 1000.0, 0.01, 0.0).major.len() <= 101);
     }
 
@@ -463,7 +441,6 @@ mod tests {
 
     #[test]
     fn padding_before_january_keeps_the_year_offset() {
-        // Bars pad the axis into the previous December; labels should still say "Jan".
         let lo = crate::data::parse_date("2025-12-18").unwrap();
         let hi = crate::data::parse_date("2026-12-14").unwrap();
         let t = dates(lo, hi, 5);

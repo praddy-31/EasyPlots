@@ -1,10 +1,5 @@
-//! Axis ranges and ticks: the extent of the data, room for bars, log ranges, and the extra
-//! axes (a mapped right axis, a top axis, the offset note).
-
 use super::*;
 
-/// A tick step chosen in the command: every `step` from `from` (the range's lower limit
-/// if given, else zero).
 #[derive(Clone, Copy)]
 pub(super) struct Step {
     pub(super) step: f64,
@@ -59,7 +54,6 @@ pub(super) fn fitting_x_ticks(panel: &Panel, lo: f64, hi: f64, width: f64, style
             panel.logx,
             step_of(panel.xstep, panel.xlim),
         );
-        // The owner's own step is kept even if its labels are crowded.
         if panel.xstep.is_some() {
             return t;
         }
@@ -167,7 +161,6 @@ pub(super) fn log_range(
 
 /// All x positions something is drawn at (with error bars).
 pub(super) fn x_values(panel: &Panel) -> Vec<f64> {
-    // Reference lines and regions count, so they're always in view.
     let mut v: Vec<f64> = panel.vlines.clone();
     v.extend(panel.spans.iter().flat_map(|(a, b)| [*a, *b]));
     v.extend(
@@ -272,7 +265,6 @@ pub(super) fn y_values(panel: &Panel, right: bool) -> Vec<f64> {
 pub(super) fn y_range(panel: &Panel, right: bool) -> (f64, f64) {
     let lim = if right { panel.y2lim } else { panel.ylim };
     let ys = y_values(panel, right);
-    // Heatmap rows and contour grids fill the plot exactly.
     if !right && panel.series.iter().all(|s| s.grid.is_some()) {
         let (mut lo, mut hi) = if panel.ycategories.is_empty() {
             finite_extent(ys.into_iter()).unwrap_or((0.0, 1.0))
@@ -291,7 +283,6 @@ pub(super) fn y_range(panel: &Panel, right: bool) -> (f64, f64) {
         return log_range(ys.into_iter(), lim);
     }
     let (dlo, dhi) = finite_extent(ys.into_iter()).unwrap_or((0.0, 1.0));
-    // Bars, histograms and areas sit on zero.
     let zero = panel.series.iter().any(|s| {
         s.right == right
             && (matches!(s.kind, PlotKind::Bar | PlotKind::Hist | PlotKind::Kde)
@@ -305,9 +296,7 @@ pub(super) fn y_range(panel: &Panel, right: bool) -> (f64, f64) {
     };
     let (dlo, dhi) = widen_if_flat(dlo, dhi);
     let m = (dhi - dlo) * 0.05;
-    // Numbers written over the bars or points need a little more room at the top.
     let top = if panel.values { m * 2.4 } else { m };
-    // No gap below zero (or above, for all-negative bars).
     let mut lo = if zero && dlo == 0.0 { 0.0 } else { dlo - m };
     let mut hi = if zero && dhi == 0.0 { 0.0 } else { dhi + top };
     if let Some(v) = lim.0 {
@@ -355,7 +344,6 @@ pub(super) fn mapped_ticks(
     if !(vmin.is_finite() && vmax > vmin) {
         return None;
     }
-    // On a log main axis a power law (1/x) is straight, so the other gets log ticks too.
     let t = if log && vmin > 0.0 {
         make_ticks(
             AxisKind::Number,
@@ -422,7 +410,6 @@ pub(super) fn draw_right_mapped_axis(
             );
         }
     }
-    // Labels; on a curved scale ticks can bunch up, so skip any that would overlap.
     let cap = text::cap_height(font, tfs);
     let mut placed: Vec<(f64, &String)> = t
         .major
@@ -491,7 +478,6 @@ pub(super) fn draw_top_axis(
             let _ = write!(d, "M{} {}v{}", n(x), n(plot.y), n(len * dir));
         }
     }
-    // Screen themes draw only the left and bottom lines; the top axis needs its own.
     if !style.full_frame {
         let _ = write!(major, "M{} {}H{}", n(plot.x), n(plot.y), n(plot.right()));
     }
@@ -504,7 +490,6 @@ pub(super) fn draw_top_axis(
             );
         }
     }
-    // Labels; on a curved scale (1/x) ticks can bunch up, so skip any that would overlap.
     let base = plot.y - label_gap - text::descent(font, tfs) * 0.6;
     let mut last_right = f64::NEG_INFINITY;
     let mut placed: Vec<(f64, &String)> = t
@@ -553,8 +538,6 @@ pub(super) fn y_ticks(panel: &Panel, lo: f64, hi: f64, target: usize) -> Ticks {
         .ybreak
         .filter(|(a, b)| lo < *a && *b < hi && !panel.logy && panel.ycategories.is_empty())
     {
-        // One step for both parts, chosen for the range that is actually shown; no ticks
-        // inside the gap.
         let step = match step_of(panel.ystep, panel.ylim) {
             Some(s) => s.step,
             None => {
@@ -567,8 +550,6 @@ pub(super) fn y_ticks(panel: &Panel, lo: f64, hi: f64, target: usize) -> Ticks {
         };
         let mut t = ticks::stepped(lo, hi, step, 0.0);
         let outside = |v: f64| v <= a || v >= b;
-        // Numbers at both edges of the gap would sit on top of each other: the lower edge
-        // keeps its number, the upper one becomes a small tick.
         let eps = step * 1e-6;
         let keep: Vec<bool> = t
             .major
@@ -597,7 +578,6 @@ pub(super) fn y_ticks(panel: &Panel, lo: f64, hi: f64, target: usize) -> Ticks {
             step_of(panel.ystep, panel.ylim),
         )
     } else {
-        // Row names need about a line each; `target` assumes one label per 40 pt.
         ticks::categories(&panel.ycategories, target * 3)
     }
 }

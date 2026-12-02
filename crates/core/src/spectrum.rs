@@ -40,7 +40,6 @@ pub fn spectrum(
     let mut values: Vec<f64> = if even {
         pts.iter().map(|p| p.1).collect()
     } else {
-        // Uneven spacing: read the curve off at even steps.
         let mut j = 0;
         (0..n)
             .map(|i| {
@@ -78,7 +77,6 @@ pub fn spectrum(
     let (mut fs, mut out) = (Vec::new(), Vec::new());
     for k in 1..=size / 2 {
         let mag2 = re[k] * re[k] + im[k] * im[k];
-        // One-sided: the negative frequencies' half is folded in (×2), except at the top.
         let twice = if k == size / 2 { 1.0 } else { 2.0 };
         let amplitude = twice * mag2.sqrt() / sum_w;
         fs.push(k as f64 * rate / size as f64);
@@ -150,17 +148,14 @@ mod tests {
 
     #[test]
     fn a_sine_peaks_at_its_frequency_with_its_size() {
-        // 1024 samples at 100 Hz, a 12.5 Hz sine of size 2 (exactly on a frequency step).
         let (x, y) = sine(1024, 0.01, 12.5, 2.0);
         let (fs, a) = spectrum(&x, &y, FftScale::Amplitude, FftWindow::Hann).unwrap();
         let (f, v) = peak(&fs, &a);
         assert!((f - 12.5).abs() < 0.1, "{f}");
         assert!((v - 2.0).abs() < 0.05, "{v}");
         assert!((fs.last().unwrap() - 50.0).abs() < 1e-9);
-        // Without a window too.
         let (_, a) = spectrum(&x, &y, FftScale::Amplitude, FftWindow::None).unwrap();
         assert!((peak(&fs, &a).1 - 2.0).abs() < 0.05);
-        // Decibels: 20·log10(2).
         let (_, d) = spectrum(&x, &y, FftScale::Db, FftWindow::Hann).unwrap();
         assert!((peak(&fs, &d).1 - 6.02).abs() < 0.3);
     }
@@ -168,7 +163,6 @@ mod tests {
     #[test]
     fn uneven_or_unsorted_samples_still_work() {
         let (mut x, mut y) = sine(1000, 0.01, 10.0, 1.0);
-        // Shuffle a little and jitter one sample.
         x.swap(3, 400);
         y.swap(3, 400);
         x[10] += 0.003;

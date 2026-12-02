@@ -30,6 +30,7 @@ pub mod fit;
 pub mod guide;
 pub mod history;
 pub mod naming;
+pub mod options;
 pub mod paste;
 pub mod recall;
 pub mod render;
@@ -55,6 +56,19 @@ use style::Style;
 
 /// The EasyPlots version, shared by the app and the terminal command.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Write via a temporary file and a rename, so the file is never half-written.
+pub fn write_atomically(path: &Path, text: &str) -> Result<(), Error> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| Error::new(format!("cannot create {}: {e}", dir.display())))?;
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    std::fs::write(&tmp, text)
+        .and_then(|()| std::fs::rename(&tmp, path))
+        .map_err(|e| Error::new(format!("cannot write {}: {e}", path.display())))
+}
 
 /// Keeps the config and recently read CSV files between plots.
 pub struct Engine {
@@ -125,7 +139,6 @@ impl Engine {
         let mut spec = command::parse(command)?;
         timings.parse = t.elapsed();
 
-        // A style file sits between config.toml and the command.
         let style_file = match &spec.figure.style {
             Some(name) => Some(styles::load(&self.styles_dir, name)?),
             None => None,
@@ -141,8 +154,6 @@ impl Engine {
             }
             None => self.config.clone(),
         };
-        // A journal size (from the command, a style or config.toml) brings the journal's
-        // usual font size, unless a style file sets its own.
         let size_name = match &spec.figure.size {
             Some(_) => spec.figure.size_name.clone(),
             None => Some(config.output.size.clone()),
@@ -260,7 +271,7 @@ impl Engine {
         self.write(rendered, &path, format, true)
     }
 
-    /// Save an already rendered plot at a path the owner picked in a "Save As" dialog. The
+    /// Save an already rendered plot at a path the user picked in a "Save As" dialog. The
     /// file's extension picks the format; an existing file is replaced (the dialog has
     /// already asked).
     pub fn save_as(&self, rendered: &Rendered, path: &Path) -> Result<Saved, Error> {
@@ -389,7 +400,6 @@ impl Engine {
             value: file.to_owned(),
             span: 0..file.len(),
         };
-        // A pattern (`run_*.csv`) or a folder (`runs/`): the columns of its first file.
         let in_folder = lookup.folder(file).and_then(|dir| {
             let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
                 .ok()?

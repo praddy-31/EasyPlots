@@ -1,6 +1,3 @@
-//! The menu-bar ("tray") icon. It reacts to clicks only: a click opens the menu.
-//! There is deliberately no hover tooltip or hover action.
-
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
@@ -32,7 +29,6 @@ pub fn build(app: &tauri::App) -> tauri::Result<()> {
 
     TrayIconBuilder::with_id("main")
         .icon(Image::from_bytes(include_bytes!("../icons/tray.png"))?)
-        // A "template" icon is recoloured by macOS to suit light and dark menu bars.
         .icon_as_template(true)
         .menu(&menu)
         .show_menu_on_left_click(true)

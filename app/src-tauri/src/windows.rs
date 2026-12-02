@@ -1,5 +1,3 @@
-//! Showing and hiding the launcher and settings windows, and the Dock icon switch.
-
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use crate::state::AppState;
@@ -8,14 +6,10 @@ use crate::{commands, hotkey};
 pub const LAUNCHER: &str = "launcher";
 pub const SETTINGS: &str = "settings";
 
-/// Show the launcher on the display with the mouse pointer, with keyboard focus. Picks up
-/// config changes (and a changed hotkey) and refreshes the file list first.
 pub fn show_launcher(app: &AppHandle) {
     show_launcher_with(app, Vec::new());
 }
 
-/// Show the launcher; `dropped` are files dropped on it (the launcher starts afresh with
-/// them picked).
 pub fn show_launcher_with(app: &AppHandle, dropped: Vec<String>) {
     let key = {
         let state = app.state::<AppState>();
@@ -41,14 +35,10 @@ pub fn show_launcher_with(app: &AppHandle, dropped: Vec<String>) {
     }
 }
 
-/// Normal size, or the larger preview size while a plot is shown (`[launcher] size` and
-/// `preview_size`).
 pub fn size_launcher(app: &AppHandle, preview: bool) {
     place_launcher(app, preview, false);
 }
 
-/// Size the launcher and place it (see `place_in`), on the display with the mouse pointer
-/// when opening, else on the display it is on.
 fn place_launcher(app: &AppHandle, preview: bool, follow_mouse: bool) {
     let (size, anchor_height) = {
         let state = app.state::<AppState>();
@@ -57,9 +47,9 @@ fn place_launcher(app: &AppHandle, preview: bool, follow_mouse: bool) {
         let normal = c.launcher_size().unwrap_or((640.0, 420.0));
         let big = c.preview_size().unwrap_or((900.0, 680.0));
         let size = if preview { big } else { normal };
-        // The top edge is where a centred preview's would be, so the preview is centred
-        // and the command line doesn't move when it opens (owner, 2026-11-15).
-        (size, big.1.max(normal.1))
+        // The preview's, so that it opens centred and the command line doesn't move.
+        let anchor_height = big.1.max(normal.1);
+        (size, anchor_height)
     };
     #[cfg(target_os = "macos")]
     crate::panel::place(app, size, anchor_height, follow_mouse);
@@ -80,7 +70,6 @@ fn place_launcher(app: &AppHandle, preview: bool, follow_mouse: bool) {
             let _ = window.center();
             return;
         };
-        // Work in points like macOS does; the monitor's pixels are points × scale.
         let scale = monitor.scale_factor();
         let area = monitor.work_area();
         let (ax, ay) = (
@@ -91,7 +80,6 @@ fn place_launcher(app: &AppHandle, preview: bool, follow_mouse: bool) {
             area.size.width as f64 / scale,
             area.size.height as f64 / scale,
         );
-        // place_in counts y from the bottom (AppKit); flip it for a top-down screen.
         let f = place_in((0.0, 0.0, aw, ah), size, anchor_height);
         let top = ah - (f.y + f.h);
         let _ = window.set_size(tauri::LogicalSize::new(f.w, f.h));
@@ -129,10 +117,6 @@ pub struct Frame {
     pub h: f64,
 }
 
-/// Blur what's behind the launcher by the strength in `[launcher] blur` or Palette's glass
-/// (0 = none; nothing to blur when the window is solid). The colours stay the theme's.
-/// Uses the blur radius macOS gives Ghostty (`glass.rs`); if that call is missing, Apple's
-/// frosted popover material instead, with a note in the launcher's warnings.
 pub fn apply_blur(app: &AppHandle) {
     let look = {
         let state = app.state::<AppState>();
@@ -168,11 +152,8 @@ pub fn apply_blur(app: &AppHandle) {
     });
 }
 
-/// Apply hand edits to `config.toml` at once: the hotkey, the blur, the login item, and
-/// (through the "config-changed" event) the launcher's look and the Settings window's form.
-/// macOS tells us when something in the config folder changes (FSEvents, through `notify`),
-/// so nothing runs while the file is left alone. The folder is watched rather than the
-/// file because editors save by writing a new file and renaming it over the old one.
+/// The folder is watched rather than the file because editors save by writing a new file
+/// and renaming it over the old one.
 pub fn watch_config(app: &AppHandle) {
     use notify::{RecursiveMode, Watcher};
     let path = app
@@ -227,8 +208,6 @@ pub fn warn(app: &AppHandle, message: String) {
     state.inner.lock().unwrap().warnings.push(message);
 }
 
-/// Keep the launcher open while something of ours (the Save dialog, the colour panel) has
-/// the focus. On macOS those only work in the active app, so EasyPlots is made active first.
 pub fn hold_open(app: &AppHandle, on: bool) {
     app.state::<AppState>()
         .hold_open
@@ -239,7 +218,6 @@ pub fn hold_open(app: &AppHandle, on: bool) {
     }
 }
 
-/// Bring the launcher back to the front after a Save dialog closes.
 pub fn refocus_launcher(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     crate::panel::show(app);
@@ -250,7 +228,6 @@ pub fn refocus_launcher(app: &AppHandle) {
     }
 }
 
-/// The hotkey opens the launcher, or closes it if it's already in front.
 pub fn toggle_launcher(app: &AppHandle) {
     let open = app
         .get_webview_window(LAUNCHER)
@@ -262,13 +239,8 @@ pub fn toggle_launcher(app: &AppHandle) {
     }
 }
 
-/// File types the launcher can plot (dropping anything else does nothing).
 const DATA_FILES: &[&str] = &["csv", "tsv", "txt", "xlsx", "xlsm", "xls", "ods", "json"];
 
-/// Files dragged onto the launcher: while over it, the launcher shows where to drop
-/// (`drag-over`); dropped data files start it afresh with them picked (one: the picker's
-/// next step; several: overlaid). Replaces dropping on the menu-bar icon, which macOS
-/// didn't pass on reliably.
 pub fn files_dragged(app: &AppHandle, drag: &tauri::DragDropEvent) {
     use tauri::DragDropEvent;
     match drag {
@@ -298,25 +270,20 @@ pub fn files_dragged(app: &AppHandle, drag: &tauri::DragDropEvent) {
     }
 }
 
-/// Hide the launcher. Called by the launcher itself when Esc is pressed.
 #[tauri::command]
 pub fn hide_launcher(app: AppHandle) {
-    // Closing always unpins (⌘P).
     app.state::<AppState>()
         .pinned
         .store(false, std::sync::atomic::Ordering::SeqCst);
     if let Some(window) = app.get_webview_window(LAUNCHER) {
         let _ = window.hide();
     }
-    // With Settings closed, give the keyboard back to the app that was in front, in case
-    // something (the Save dialog) made EasyPlots the active app.
     #[cfg(target_os = "macos")]
     if app.get_webview_window(SETTINGS).is_none() {
         crate::panel::give_back_focus(&app);
     }
 }
 
-/// Open the settings window (or bring it to the front) and give the app a Dock icon.
 pub fn open_settings(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(SETTINGS) {
         let _ = window.show();
@@ -337,8 +304,6 @@ pub fn open_settings(app: &AppHandle) {
     }
 }
 
-/// Switch between menu-bar-only (no Dock icon) and a normal app with a Dock icon.
-/// Only macOS has this distinction; elsewhere it does nothing.
 pub fn set_dock_icon(app: &AppHandle, visible: bool) {
     #[cfg(target_os = "macos")]
     {
@@ -350,7 +315,6 @@ pub fn set_dock_icon(app: &AppHandle, visible: bool) {
         };
         let _ = app.set_activation_policy(policy);
         if visible {
-            // Bring the app (and so the new window) to the front.
             let _ = app.show();
         }
     }
@@ -364,21 +328,16 @@ mod tests {
 
     #[test]
     fn the_preview_is_centred_and_keeps_the_launchers_top_edge() {
-        // A 1440×875 usable area (a laptop), y from the bottom; the launcher is 640×420,
-        // the preview 900×680 (owner, 2026-11-15: the preview hung down to the bottom).
         let area = (0.0, 0.0, 1440.0, 875.0);
         let normal = place_in(area, (640.0, 420.0), 680.0);
         assert_eq!((normal.x, normal.w, normal.h), (400.0, 640.0, 420.0));
         let normal_top = normal.y + normal.h;
         assert_eq!(normal_top, 875.0 - 97.5);
-        // The preview hangs from the same top edge, centred both ways.
         let preview = place_in(area, (900.0, 680.0), 680.0);
         assert_eq!(preview.y + preview.h, normal_top);
         assert_eq!((preview.x, preview.y), (270.0, 97.5));
-        // A window taller than the anchor moves up just enough.
         let tall = place_in((0.0, 0.0, 1440.0, 700.0), (900.0, 680.0), 600.0);
         assert_eq!((tall.y, tall.y + tall.h), (0.0, 680.0));
-        // On a second display to the right (its own origin), and never bigger than it.
         let other = place_in((1440.0, 100.0, 800.0, 500.0), (900.0, 680.0), 420.0);
         assert_eq!(
             (other.x, other.y, other.w, other.h),

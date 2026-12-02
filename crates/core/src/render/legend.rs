@@ -1,8 +1,5 @@
-//! The legend (size, placement away from the data, drawing) and the colour bar.
-
 use super::*;
 
-/// Width and height of the legend box.
 /// The height of a legend entry: one row, and a smaller one for a note (`stats`).
 pub(super) fn legend_entry_height(s: &Series, style: &Style) -> f64 {
     style.font_size * LEGEND_ROW + s.note.as_ref().map_or(0.0, |_| style.tick_font_size * 1.25)
@@ -41,7 +38,6 @@ pub(super) fn draw_legend(
     let inner = LEGEND_INNER;
     let margin = LEGEND_MARGIN;
     let (bw, bh) = legend_size(panel, style);
-    // Where the box goes, as fractions across and down the plot (0 = left/top).
     let at = |fx: f64, fy: f64| -> Rect {
         let x = plot.x + margin + (plot.w - 2.0 * margin - bw) * fx;
         let y = plot.y + margin + (plot.h - 2.0 * margin - bh) * fy;
@@ -50,7 +46,6 @@ pub(super) fn draw_legend(
     let b = match panel.legend {
         LegendPos::Out => {
             let (w, h) = outside.unwrap_or((bw, bh));
-            // Text lines up with the plot's top edge; no box needed outside the data.
             Rect::new(plot.right() + LEGEND_OUT_GAP - inner, plot.y - inner, w, h)
         }
         LegendPos::TopLeft => at(0.0, 0.0),
@@ -62,7 +57,6 @@ pub(super) fn draw_legend(
                 .into_iter()
                 .map(|n| n.0)
                 .collect();
-            // Corners first, then the middle of each side, then the centre.
             [
                 (1.0, 0.0),
                 (0.0, 0.0),
@@ -77,7 +71,6 @@ pub(super) fn draw_legend(
             .into_iter()
             .map(|(fx, fy)| at(fx, fy))
             .min_by_key(|r| {
-                // Never on top of an inset.
                 let inset = avoid.is_some_and(|a| a.overlaps(r));
                 let note = notes.iter().any(|a| a.overlaps(r));
                 obstacles.iter().filter(|o| o.overlaps(r)).count()
@@ -131,7 +124,6 @@ pub(super) fn fit_legend(panel: &Panel, width: f64, style: &Style) -> Option<(Pa
     let mut st = style.clone();
     let w = legend_size(&p, &st).0;
     if w > room {
-        // The sample and the gaps keep their size; only the text shrinks.
         let fixed = LEGEND_INNER * 2.0 + LEGEND_HANDLE + LEGEND_GAP;
         let k = ((room - fixed) / (w - fixed)).clamp(0.7, 1.0);
         st.font_size *= k;
@@ -146,7 +138,6 @@ pub(super) struct FigureLegend<'a> {
     /// The room it takes from the figure: height for top and bottom, width for right.
     pub room: f64,
     entries: Vec<(&'a Panel, &'a Series, f64)>,
-    /// Entries per row (top and bottom) as index ranges.
     rows: Vec<std::ops::Range<usize>>,
 }
 
@@ -189,7 +180,6 @@ pub(super) fn figure_legend<'a>(
         let widest = entries.iter().map(|e| e.2).fold(0.0, f64::max);
         (Vec::new(), widest + style.pad + LEGEND_OUT_GAP)
     } else {
-        // Fill each row from the left; a new row when the next entry doesn't fit.
         let max = width - 2.0 * style.pad;
         let mut rows = Vec::new();
         let (mut start, mut used) = (0, 0.0);
@@ -256,8 +246,6 @@ pub(super) fn draw_figure_legend(
     for row in &l.rows {
         let es = &l.entries[row.clone()];
         let w: f64 = es.iter().map(|e| e.2).sum::<f64>() + SHARED_SPACING * (es.len() - 1) as f64;
-        // Centred in the band, but never off the figure's edges (a legend wider than the
-        // one column it belongs to).
         let mut x = (band.x + (band.w - w) / 2.0)
             .min(fig_w - style.pad - w)
             .max(style.pad);
@@ -351,7 +339,6 @@ pub(super) fn draw_legend_entry(
         | PlotKind::Contour => {}
     }
     if s.band {
-        // A light block behind the line, like the band.
         let _ = write!(
             out,
             "\n<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{}\" fill-opacity=\"0.22\"/>",
@@ -376,7 +363,6 @@ pub(super) fn draw_legend_entry(
     if s.marker != Marker::None && !matches!(s.kind, PlotKind::Box | PlotKind::Violin) {
         let mut d = String::new();
         marker_path(&mut d, s.marker, hx + handle / 2.0, cy, style.marker_size);
-        // Points coloured by a value (`c=`) have no one colour: the map's middle.
         let color = if s.cvalues.is_some() {
             panel.cmap.at(0.5)
         } else {
@@ -409,13 +395,15 @@ pub(super) fn draw_legend_entry(
     }
 }
 
+/// How many line pieces a ring counts as: a ring matters more than one piece of a line.
+const RING_WEIGHT: usize = 8;
+
 /// Boxes around what's drawn (line pieces, markers, bars, boxes), for placing the legend.
 /// Long series are sampled so this stays fast.
 pub(super) fn obstacles(panel: &Panel, scales: &Scales) -> Vec<Rect> {
     let mut out = Vec::new();
     let sx = scales.x;
     let slot = bar_slot(panel) * 0.4;
-    // Rings from peaks, onset and cross, with a little room for their labels.
     for m in &panel.marks {
         if let Mark::Point { x, y, right, .. } = m {
             let sy = match (scales.y2, *right) {
@@ -424,8 +412,7 @@ pub(super) fn obstacles(panel: &Panel, scales: &Scales) -> Vec<Rect> {
             };
             let (px, py) = (sx.map(*x), sy.map(*y));
             if px.is_finite() && py.is_finite() {
-                // Counted several times: a ring matters more than one piece of a line.
-                for _ in 0..8 {
+                for _ in 0..RING_WEIGHT {
                     out.push(Rect::new(px - 12.0, py - 12.0, 24.0, 24.0));
                 }
             }
@@ -488,8 +475,6 @@ pub(super) fn obstacles(panel: &Panel, scales: &Scales) -> Vec<Rect> {
                 }
                 PlotKind::Line | PlotKind::Step | PlotKind::Fft => {
                     out.push(Rect::new(px - 2.0, py - 2.0, 4.0, 4.0));
-                    // Small boxes along the segment: one box round a diagonal segment
-                    // would block a corner the line only passes by.
                     if let Some(&(nx, ny)) = pts.get(i + 1)
                         && let (qx, qy) = (sx.map(nx), sy.map(ny))
                         && qx.is_finite()
@@ -507,7 +492,6 @@ pub(super) fn obstacles(panel: &Panel, scales: &Scales) -> Vec<Rect> {
                 _ => out.push(Rect::new(px - 2.0, py - 2.0, 4.0, 4.0)),
             }
         }
-        // Error bars (and bands) are drawn too, so they count as well.
         for (k, (&x, &y)) in s.x.iter().zip(&s.y).enumerate().step_by(step) {
             let (px, py) = (sx.map(x), sy.map(y));
             if let Some((lo, hi)) = s.yerr_at(k)
@@ -535,7 +519,6 @@ pub(super) fn obstacles(panel: &Panel, scales: &Scales) -> Vec<Rect> {
 
 /// Series that get a legend entry (grids have a colour bar instead).
 pub(super) fn legend_series(panel: &Panel) -> impl Iterator<Item = &Series> {
-    // A fit whose equation went elsewhere (`fitlabel=`) has no legend entry.
     panel
         .series
         .iter()
@@ -552,9 +535,6 @@ pub(super) fn colorbar_ticks(panel: &Panel, target: usize) -> Ticks {
 
 /// Room on the right for the colour bar, its numbers and its label.
 pub(super) fn colorbar_room(panel: &Panel, style: &Style, target: usize) -> f64 {
-    // The bar is drawn once the plot's height is known, which may give a tick or two
-    // more or fewer than `target`: room for the widest numbers any nearby count gives
-    // (0.5 is wider than 1).
     let w = (target.saturating_sub(2).max(3)..=(target + 2).min(8))
         .flat_map(|t| colorbar_ticks(panel, t).labels)
         .map(|l| mathtext::width(style.font, &l, style.tick_font_size))
@@ -586,7 +566,6 @@ pub(super) fn draw_colorbar(
     for k in 0..steps {
         let t = (k as f64 + 0.5) / steps as f64;
         let c = if panel.filled && !panel.levels.is_empty() {
-            // Filled contours: the bar shows the bands.
             let v = panel.zrange.0 + t * (panel.zrange.1 - panel.zrange.0);
             band_color(panel, v)
         } else {

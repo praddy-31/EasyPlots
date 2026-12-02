@@ -244,8 +244,6 @@ impl Fitted {
         let c = &self.coef;
         let eq = match &self.model {
             Model::Builtin(Fit::Poly(_)) => {
-                // The constant first, then rising powers: `85.8 - 1.39·growth`, `a + b·x + c·x²`
-                // (owner's choice, as in papers).
                 let mut s = String::new();
                 for (k, v) in c.iter().enumerate() {
                     if *v == 0.0 && c.len() > 1 {
@@ -402,7 +400,6 @@ fn step(p: f64) -> f64 {
 /// Append `± |v|·x` to an equation (or `v·x` as the first term).
 fn term(s: &mut String, v: f64, x: &str, num: &dyn Fn(f64) -> String) {
     let mag = num(v.abs());
-    // A coefficient of 1 is left out (`x`, not `1x`), and with it the `·` before a name.
     let (mag, x) = if mag == "1" && !x.is_empty() && !x.starts_with("\\,") {
         (String::new(), x.strip_prefix("\\cdot ").unwrap_or(x))
     } else {
@@ -430,7 +427,6 @@ fn math_name(name: &str) -> Option<String> {
     if !ok || name == "x" || name == "y" {
         return None;
     }
-    // A single letter stays italic, as in maths (T, t); words are upright.
     if name.len() == 1 {
         return Some(name.to_owned());
     }
@@ -474,7 +470,6 @@ fn trim(s: String) -> String {
 
 /// Fit `model` to the points (pairs with a missing value are skipped).
 pub fn fit(model: Model, xs: &[f64], ys: &[f64], opts: &FitOptions) -> Result<Fitted, String> {
-    // (x, y, weight)
     let pts: Vec<(f64, f64, f64)> = xs
         .iter()
         .zip(ys)
@@ -525,7 +520,6 @@ pub fn fit(model: Model, xs: &[f64], ys: &[f64], opts: &FitOptions) -> Result<Fi
     let coef: Vec<f64> = match &model {
         Model::Builtin(Fit::Poly(d)) if !through_zero => polyfit(&px, &py, &pw, *d).ok_or(bad)?,
         Model::Builtin(Fit::Poly(d)) => {
-            // Through zero: c1·x + c2·x² …, linear, so one solve settles it.
             let f = |p: &[f64], x: f64| p.iter().rev().fold(0.0, |acc, k| acc * x + k) * x;
             let (p, _) = lm(&f, vec![0.0; *d], &pts).ok_or(bad)?;
             std::iter::once(0.0).chain(p).collect()
@@ -535,7 +529,6 @@ pub fn fit(model: Model, xs: &[f64], ys: &[f64], opts: &FitOptions) -> Result<Fi
             polyfit(&lx, &py, &pw, 1).ok_or(bad)?
         }
         Model::Builtin(kind @ (Fit::Exp | Fit::Power)) => {
-            // Start from the straight line through the logarithms (y all one sign).
             let sign = if py.iter().all(|y| *y < 0.0) {
                 -1.0
             } else {
@@ -567,7 +560,6 @@ pub fn fit(model: Model, xs: &[f64], ys: &[f64], opts: &FitOptions) -> Result<Fi
         }
         Model::Formula { names, .. } => formula_fit(&model, names, &pts, opts.start)?,
     };
-    // Standard errors from the slopes at the answer, scaled by the scatter left over.
     let free_idx: Vec<usize> = (0..coef.len())
         .filter(|&j| !(through_zero && j == 0))
         .collect();
@@ -596,7 +588,6 @@ pub fn fit(model: Model, xs: &[f64], ys: &[f64], opts: &FitOptions) -> Result<Fi
         }
     }
     let se = (0..coef.len()).map(|j| cov[j][j].max(0.0).sqrt()).collect();
-    // R² on the original values.
     let mean = py.iter().sum::<f64>() / py.len() as f64;
     let total: f64 = py.iter().map(|y| (y - mean).powi(2)).sum();
     let resid: f64 = px
@@ -623,7 +614,7 @@ pub fn fit(model: Model, xs: &[f64], ys: &[f64], opts: &FitOptions) -> Result<Fi
     })
 }
 
-/// A formula: Levenberg–Marquardt from several starting points (the owner's guesses from
+/// A formula: Levenberg–Marquardt from several starting points (the guesses from
 /// `start=`, else 1 for each parameter and some guesses from the data's size), keeping the
 /// best.
 fn formula_fit(
@@ -821,7 +812,6 @@ pub(crate) fn polyfit(xs: &[f64], ys: &[f64], ws: &[f64], degree: usize) -> Opti
         return None;
     }
     let k = degree + 1;
-    // Normal equations A·c = b in t = (x − m)/s.
     let mut a = vec![vec![0.0; k + 1]; k];
     for ((x, y), w) in xs.iter().zip(ys).zip(ws) {
         let t = (x - m) / s;
@@ -833,7 +823,6 @@ pub(crate) fn polyfit(xs: &[f64], ys: &[f64], ws: &[f64], degree: usize) -> Opti
             row[k] += w * pow[r] * y;
         }
     }
-    // Gaussian elimination with partial pivoting.
     for col in 0..k {
         let pivot = (col..k).max_by(|&i, &j| a[i][col].abs().total_cmp(&a[j][col].abs()))?;
         if a[pivot][col].abs() < 1e-12 {
@@ -851,9 +840,8 @@ pub(crate) fn polyfit(xs: &[f64], ys: &[f64], ws: &[f64], degree: usize) -> Opti
         }
     }
     let ct: Vec<f64> = (0..k).map(|i| a[i][k] / a[i][i]).collect();
-    // Expand Σ ct_i ((x − m)/s)^i into powers of x.
     let mut out = vec![0.0; k];
-    let mut basis = vec![1.0]; // ((x − m)/s)^i as coefficients in x
+    let mut basis = vec![1.0];
     for c in &ct {
         for (j, b) in basis.iter().enumerate() {
             out[j] += c * b;
@@ -886,7 +874,6 @@ mod tests {
         assert!((f.coef[1] - 2.0).abs() < 1e-9 && (f.coef[0] - 0.5).abs() < 1e-9);
         assert!((f.r2 - 1.0).abs() < 1e-12);
         assert_eq!(f.label(), "$y = 0.5 + 2x$ ($R^2 = 1$)");
-        // Column names when they are short words, and the digits asked for.
         assert_eq!(
             f.label_named("yield", "growth", 3, false),
             "$\\mathrm{yield} = 0.5 + 2\\cdot \\mathrm{growth}$ ($R^2 = 1$)"
@@ -896,7 +883,6 @@ mod tests {
             "$T = 0.5 + 2\\cdot t$ ($R^2 = 1$)"
         );
         assert_eq!(f.label_named("Temp (C)", "t", 3, false), f.label());
-        // Axis labels (fitnames=labels) are written whatever their length; maths isn't.
         assert!(
             f.label_named("Temp (C)", "t", 3, true)
                 .starts_with("$\\text{Temp (C)} = ")
@@ -966,7 +952,6 @@ mod tests {
         assert!(f.se.iter().all(|s| s.is_finite() && *s > 0.0));
         assert!(f.band(10.0) > 0.0);
         assert!(f.report().contains("tau = 6.99"), "{}", f.report());
-        // A straight line's standard errors match the textbook formula.
         let (lx, ly) = ([1.0, 2.0, 3.0, 4.0, 5.0], [1.1, 1.9, 3.2, 3.8, 5.1]);
         let l = fit(
             Model::Builtin(Fit::Poly(1)),
@@ -980,21 +965,19 @@ mod tests {
             .zip(&ly)
             .map(|(x, y)| (y - l.eval(*x)).powi(2))
             .sum();
-        let se_slope = (resid / 3.0 / 10.0).sqrt(); // Σ(x − x̄)² = 10
+        let se_slope = (resid / 3.0 / 10.0).sqrt();
         assert!(
             (l.se[1] - se_slope).abs() < 1e-6,
             "{} vs {se_slope}",
             l.se[1]
         );
-        // Through zero: no constant term.
         let z = FitOptions {
             through_zero: true,
             ..Default::default()
         };
         let l0 = fit(Model::Builtin(Fit::Poly(1)), &lx, &ly, &z).unwrap();
         assert_eq!(l0.coef[0], 0.0);
-        assert!((l0.coef[1] - 55.2 / 55.0).abs() < 1e-9, "{:?}", l0.coef); // Σxy / Σx²
-        // Weights: a point with a huge error barely counts.
+        assert!((l0.coef[1] - 55.2 / 55.0).abs() < 1e-9, "{:?}", l0.coef);
         let mut wy = ly;
         wy[4] = 50.0;
         let sig = [0.1, 0.1, 0.1, 0.1, 1000.0];
@@ -1004,7 +987,6 @@ mod tests {
         };
         let lw = fit(Model::Builtin(Fit::Poly(1)), &lx, &wy, &w).unwrap();
         assert!((lw.coef[1] - 1.0).abs() < 0.1, "{:?}", lw.coef);
-        // fitrange= keeps only those points.
         let r = FitOptions {
             range: Some((1.0, 3.0)),
             ..Default::default()
@@ -1013,7 +995,6 @@ mod tests {
             fit(Model::Builtin(Fit::Poly(1)), &lx, &ly, &r).unwrap().n,
             3
         );
-        // Formula mistakes.
         assert!(Model::formula("a*b").unwrap_err().contains("with x"));
         assert!(
             Model::formula("2*x")

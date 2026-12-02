@@ -201,7 +201,6 @@ pub fn from_command(spec: &PlotSpec, base: Option<&StyleFile>) -> Result<String,
         if let Some(s) = &p.ystep {
             raw.ystep = Some(s.value);
         }
-        // Per-series settings, in series order, as far as every layer before sets them.
         let each = |get: &dyn Fn(&crate::spec::LayerSpec) -> Vec<String>| -> Vec<String> {
             let mut out = Vec::new();
             for l in &p.layers {
@@ -260,14 +259,10 @@ pub fn save(dir: &Path, name: &str, text: &str) -> Result<PathBuf, Error> {
             "there is already a style \"{name}\" — pick another name (delete styles in Settings → Presets & styles)"
         )));
     }
-    std::fs::create_dir_all(dir)
-        .and_then(|_| {
-            std::fs::write(
-                &path,
-                format!("# Saved from the launcher (⌘D). Used with --style={name}.\n{text}"),
-            )
-        })
-        .map_err(|e| Error::new(format!("cannot write {}: {e}", path.display())))?;
+    crate::write_atomically(
+        &path,
+        &format!("# Saved from the launcher (⌘D). Used with --style={name}.\n{text}"),
+    )?;
     Ok(path)
 }
 

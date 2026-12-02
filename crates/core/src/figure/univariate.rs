@@ -1,6 +1,3 @@
-//! Plots of one variable's spread: histogram bins, kernel density curves (kde), and the
-//! shapes behind box and violin plots.
-
 use super::*;
 
 /// Histogram series: count their values into shared bins (so they can be compared), and
@@ -33,7 +30,6 @@ pub(super) fn histograms(
         (lo - 0.5, hi + 0.5)
     };
     let bins = spec.bins.unwrap_or_else(|| {
-        // Freedman–Diaconis: bin width from the spread of the middle half of the values.
         let mut sorted: Vec<f64> = all.iter().copied().map(t).collect();
         sorted.sort_by(f64::total_cmp);
         let q = |p: f64| sorted[((sorted.len() - 1) as f64 * p).round() as usize];
@@ -131,7 +127,6 @@ pub(super) fn kde_curve(
         .collect();
     let d = density(&t, h, &at);
     if log {
-        // Density per unit of x, not per decade.
         let xs: Vec<f64> = at.iter().map(|a| 10f64.powf(*a)).collect();
         let ys = d
             .iter()

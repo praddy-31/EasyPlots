@@ -1,5 +1,3 @@
-//! The global hotkey that opens the launcher from any app (default `Ctrl+Option+P`).
-
 use tauri::AppHandle;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 

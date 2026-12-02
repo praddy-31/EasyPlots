@@ -3,17 +3,35 @@
   <head>
     <meta charset="UTF-8" />
     <title>EasyPlots Settings</title>
-    <link rel="stylesheet" href="../shared.css" />
+    <link rel="stylesheet" href="../vendor/ui-kit/components.css" />
     <link rel="stylesheet" href="./settings.css" />
   </head>
   <body>
-    <nav id="tabs"></nav>
-    <main id="form"></main>
-    <footer>
-      <span class="muted">Saved to <code id="config-path">config.toml</code> as you change things.</span>
-      <button id="open-config" type="button">Open config.toml</button>
-      <span class="muted">Version <span id="version">…</span></span>
-    </footer>
+    <div class="settings" id="app">
+      <nav class="settings-nav" id="tabs" aria-label="Settings pages"></nav>
+      <div class="settings-main">
+        <header class="settings-head">
+          <div class="settings-heading">
+            <h1 id="page-title">General</h1>
+            <p id="page-sub" class="page-sub"></p>
+          </div>
+          <label class="search settings-search">
+            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5 14 14" /></svg>
+            <input class="field" id="search" type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off" spellcheck="false" />
+            <span class="kbd" aria-hidden="true">⌘F</span>
+          </label>
+        </header>
+        <main id="form" class="settings-body"></main>
+        <footer class="statusbar">
+          <span class="status-path truncate" id="config-line">Changes save to <span id="config-path">config.toml</span></span>
+          <span class="right">
+            <button id="open-config" class="btn ghost sm" type="button">Open config.toml <span class="kbd">⌘O</span></button>
+            <span>Version <span id="version">…</span></span>
+          </span>
+        </footer>
+      </div>
+    </div>
+    <div class="toasts" id="toasts" aria-live="polite"></div>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

@@ -353,7 +353,6 @@ impl NumberFormat {
             let r = rest.strip_prefix(['f', 'g'])?;
             (None, r)
         };
-        // `+-` (easy to type) or `±` right after the number asks for the error too.
         let (error, after) = match after.strip_prefix("+-").or_else(|| after.strip_prefix('±')) {
             Some(rest) => (true, rest),
             None => (false, after),
@@ -890,6 +889,7 @@ impl Format {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LegendPos {
+    /// The emptiest corner, chosen when the panel is drawn.
     Best,
     TopRight,
     TopLeft,

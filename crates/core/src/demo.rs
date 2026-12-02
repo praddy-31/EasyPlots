@@ -1,6 +1,6 @@
-//! Sample data built into the app for the "Try it" guide (round 8c).
+//! Sample data built into the app for the "Try it" guide.
 //!
-//! The files live in `tests/fixtures/` (made-up data, checked by the owner) and are
+//! The files live in `tests/fixtures/` (made-up data) and are
 //! embedded in the binary at build time, so the guide works the same in the app and in
 //! Terminal and nothing is ever written to disk. A command opens one by its reserved
 //! name: `line demo/peak_onset.csv x=T y=storage` (the `.csv` may be left out, as for real files).

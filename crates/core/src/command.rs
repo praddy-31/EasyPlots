@@ -11,6 +11,7 @@
 use std::ops::Range;
 
 use crate::error::{Error, suggestion};
+use crate::options::{self, Level};
 use crate::spec::*;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -40,7 +41,52 @@ struct Token {
 }
 
 fn tokenize(src: &str) -> Result<Vec<Token>, Error> {
+    let (tokens, open_quote) = lex(src);
+    match open_quote {
+        Some((q, at)) => Err(Error::at(format!("missing closing {q}"), at..src.len())),
+        None => Ok(tokens),
+    }
+}
+
+pub(crate) struct TypedWord {
+    pub text: String,
+    pub span: Range<usize>,
+    pub part_starts: Vec<usize>,
+}
+
+pub(crate) fn typed_words(src: &str) -> Vec<TypedWord> {
+    lex(src)
+        .0
+        .into_iter()
+        .map(|t| match t.tok {
+            Tok::Plus => TypedWord {
+                text: "+".into(),
+                span: t.span,
+                part_starts: Vec::new(),
+            },
+            Tok::Semi => TypedWord {
+                text: ";".into(),
+                span: t.span,
+                part_starts: Vec::new(),
+            },
+            Tok::Word(w) => TypedWord {
+                text: format!(
+                    "{}{}{}",
+                    if w.dashed { "--" } else { "" },
+                    w.key.map(|k| format!("{k}=")).unwrap_or_default(),
+                    w.value
+                ),
+                span: t.span,
+                part_starts: w.parts.iter().map(|(_, s)| s.start).collect(),
+            },
+        })
+        .collect()
+}
+
+/// The tokens, and the quote left open at the end (its character and where it opened).
+fn lex(src: &str) -> (Vec<Token>, Option<(char, usize)>) {
     let mut tokens = Vec::new();
+    let mut open_quote = None;
     let mut chars = src.char_indices().peekable();
     while let Some(&(start, c)) = chars.peek() {
         if c.is_whitespace() {
@@ -55,13 +101,11 @@ fn tokenize(src: &str) -> Result<Vec<Token>, Error> {
             });
             continue;
         }
-        // Read one word.
         let mut text = String::new();
         let mut quote: Option<(char, usize)> = None;
         let mut any_quoted = false;
-        let mut eq_at: Option<(usize, usize)> = None; // (index in text, byte offset in src)
-        let mut part_breaks: Vec<(usize, usize)> = Vec::new(); // unquoted commas after '='
-        // Commas inside brackets or backticks belong to a calculation: smooth(temp,5).
+        let mut eq_at: Option<(usize, usize)> = None;
+        let mut part_breaks: Vec<(usize, usize)> = Vec::new();
         let mut depth = 0usize;
         let mut backtick = false;
         let mut end = start;
@@ -70,7 +114,6 @@ fn tokenize(src: &str) -> Result<Vec<Token>, Error> {
                 Some((q, _)) if c == q => {
                     quote = None;
                 }
-                // `\"` and `\\` escape; any other backslash stays (maths: `$\alpha$`).
                 Some((q, _)) if c == '\\' => {
                     chars.next();
                     end = i + 1;
@@ -115,8 +158,8 @@ fn tokenize(src: &str) -> Result<Vec<Token>, Error> {
             end = i + c.len_utf8();
             chars.next();
         }
-        if let Some((q, at)) = quote {
-            return Err(Error::at(format!("missing closing {q}"), at..src.len()));
+        if quote.is_some() {
+            open_quote = quote;
         }
         let span = start..end;
         if text == "+" && !any_quoted {
@@ -142,7 +185,6 @@ fn tokenize(src: &str) -> Result<Vec<Token>, Error> {
             Some((_, si)) => start..si,
             None => span.clone(),
         };
-        // Split the value at unquoted commas, keeping approximate spans for each part.
         let mut parts = Vec::new();
         let mut piece_start_text = value_text_start;
         let mut piece_start_src = value_src_start;
@@ -165,145 +207,11 @@ fn tokenize(src: &str) -> Result<Vec<Token>, Error> {
             span,
         });
     }
-    Ok(tokens)
+    (tokens, open_quote)
 }
 
-const LAYER_KEYS: &[&str] = &[
-    "x",
-    "y",
-    "label",
-    "color",
-    "colour",
-    "style",
-    "dash",
-    "width",
-    "lw",
-    "marker",
-    "alpha",
-    "where",
-    "err",
-    "yerr",
-    "xerr",
-    "axis",
-    "fit",
-    "stat",
-    "fitrange",
-    "start",
-    "step",
-    "z",
-    "smooth",
-    "skiplines",
-    "skiprows",
-    "every",
-    "clip",
-    "sheet",
-    "by",
-    "groups",
-    "baseline",
-    "norm",
-    "c",
-];
-const PANEL_KEYS: &[&str] = &[
-    "title",
-    "xlabel",
-    "ylabel",
-    "xlim",
-    "ylim",
-    "legend",
-    "grid",
-    "y2label",
-    "y2lim",
-    "bins",
-    "cmap",
-    "zlim",
-    "zlabel",
-    "levels",
-    "bw",
-    "angle",
-    "hline",
-    "vline",
-    "span",
-    "yspan",
-    "hline2",
-    "vline2",
-    "yspan2",
-    "note",
-    "arrow",
-    "x2",
-    "x2label",
-    "y2",
-    "scale",
-    "window",
-    "inset",
-    "inset_at",
-    "rect",
-    "circle",
-    "segment",
-    "peaks",
-    "dips",
-    "onset",
-    "area",
-    "values",
-    "fitlabel",
-    "fitdigits",
-    "fitnames",
-    "corr",
-    "axiscolor",
-    "axiscolour",
-    "highlight",
-    "mean",
-    "median",
-    "cross",
-    "crosslabel",
-    "fitstats",
-    "ybreak",
-];
-const FIGURE_KEYS: &[&str] = &[
-    "out", "format", "size", "dpi", "theme", "font", "style", "grid", "layout", "suptitle",
-    "widths", "heights", "legend",
-];
-/// `--sharex` and friends: figure options without a value.
-const FIGURE_FLAGS: &[&str] = &["sharex", "sharey", "letters"];
-/// Bare words: `markers` and `between` belong to the layer before them, the rest to the
-/// panel.
-const LAYER_FLAGS: &[&str] = &[
-    "markers",
-    "between",
-    "band",
-    "dropna",
-    "fitband",
-    "through0",
-    "weighted",
-    "slope",
-    "integral",
-    "showbaseline",
-];
-const PANEL_FLAGS: &[&str] = &[
-    "logx",
-    "logy",
-    "logy2",
-    "corr",
-    "stacked",
-    "grouped",
-    "density",
-    "filled",
-    "values",
-    "summary",
-    "residuals",
-    "peaks",
-    "dips",
-    "onset",
-    "horizontal",
-    "mean",
-    "median",
-    "jitter",
-    "cross",
-    "fitstats",
-    "hist",
-];
-
 /// Pairs of options that set the same thing in two ways: written together, the second is
-/// refused (owner, 2026-11-15: "throw an error when both are present").
+/// refused.
 const CLASHES: &[(&str, &str, &str)] = &[
     (
         "legend",
@@ -318,20 +226,6 @@ const CLASHES: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Options meant to be written several times (each adds a mark).
-const REPEATABLE: &[&str] = &[
-    "hline", "vline", "span", "yspan", "hline2", "vline2", "yspan2", "note", "arrow", "rect",
-    "circle", "segment",
-];
-
-/// Where an option belongs, for spotting one written twice.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Level {
-    Figure,
-    Panel,
-    Layer,
-}
-
 /// An option's level and plain name (`mean` and `mean=label` are both "mean"; `colour=`
 /// is "color"), or None for a file name, a plot type or a repeatable mark.
 fn option_id(word: &Word) -> Option<(Level, String)> {
@@ -341,46 +235,20 @@ fn option_id(word: &Word) -> Option<(Level, String)> {
             .as_deref()
             .unwrap_or(&word.value)
             .to_ascii_lowercase();
-        return Some((Level::Figure, if k == "grid" { "layout".into() } else { k }));
+        let name = options::key(&k, true).map_or(k, |o| o.name.to_owned());
+        return Some((Level::Figure, name));
     }
-    match &word.key {
-        Some(k) => {
-            let k = k.to_ascii_lowercase();
-            let level = if LAYER_KEYS.contains(&k.as_str()) {
-                Level::Layer
-            } else if PANEL_KEYS.contains(&k.as_str()) {
-                Level::Panel
-            } else {
-                return None;
-            };
-            let name = match k.as_str() {
-                "colour" => "color",
-                "yerr" => "err",
-                "lw" => "width",
-                "style" => "dash",
-                "axiscolour" => "axiscolor",
-                other => other,
-            };
-            (!REPEATABLE.contains(&name)).then(|| (level, name.to_owned()))
-        }
-        None => {
-            let w = word.value.to_ascii_lowercase();
-            if LAYER_FLAGS.contains(&w.as_str()) {
-                Some((Level::Layer, w))
-            } else if PANEL_FLAGS.contains(&w.as_str()) {
-                Some((Level::Panel, w))
-            } else {
-                None
-            }
-        }
-    }
+    let o = match &word.key {
+        Some(k) => options::key(k, false).filter(|o| !o.repeatable)?,
+        None => options::flag(&word.value, false)?,
+    };
+    Some((o.level, o.name.to_owned()))
 }
 
 /// Options already written: (panel, layer, name), plus which file of the panel wrote it
 /// and with what value. A second one is an error rather than a silent "the last one
 /// wins", which would hide a typing slip. A panel option (`peaks`, `title=`) is written
-/// once per panel wherever it stands, like `--legend=` once per figure (owner,
-/// 2026-11-15; this replaces the 2026-11-14 "same value on another file" exception).
+/// once per panel wherever it stands, like `--legend=` once per figure.
 /// Two different options that set the same thing (`legend=` and `--legend=`, `markers`
 /// and `marker=`) are refused together too (`CLASHES`).
 #[derive(Default)]
@@ -402,7 +270,6 @@ impl Seen {
             Level::Panel => (panel, usize::MAX, name),
             Level::Layer => (panel, layer, name),
         };
-        // A flag's value is the flag itself; only `key=value` words carry one.
         let value = word
             .key
             .as_ref()
@@ -419,7 +286,6 @@ impl Seen {
             let hit = self.0.iter().any(|((p, l, n), _, _)| {
                 n == other
                     && match level {
-                        // legend= in any panel against --legend=, and back.
                         Level::Figure => *p != usize::MAX,
                         Level::Panel => *p == usize::MAX,
                         Level::Layer => *p == panel && *l == layer && n != &key.2,
@@ -492,7 +358,7 @@ pub fn with_more(stored: &str, more: &str) -> String {
 
 /// Every bare word option (`markers`, `logy`, `dropna`…), for colouring in the launcher.
 pub fn bare_flags() -> impl Iterator<Item = &'static str> {
-    LAYER_FLAGS.iter().chain(PANEL_FLAGS).copied()
+    options::flags(Level::Layer).chain(options::flags(Level::Panel))
 }
 
 /// Options and flags that are planned, with the milestone that brings them.
@@ -516,9 +382,7 @@ fn quote_fix(src: &str, stray_start: usize) -> Option<(Range<usize>, String)> {
     if key.is_empty() || key.starts_with("--") || value.is_empty() || prev.contains(['"', '\'']) {
         return None;
     }
-    // The stray words: up to the next option, flag, `+` or `;`.
     let mut end = stray_start;
-    // In a list (`y=temp,Std error`) only the last name gets the quotes.
     let (list, last) = match value.rsplit_once(',') {
         Some((a, b)) => (format!("{a},"), b),
         None => (String::new(), value),
@@ -531,10 +395,7 @@ fn quote_fix(src: &str, stray_start: usize) -> Option<(Range<usize>, String)> {
     let mut at = 0;
     for w in rest.split_whitespace() {
         let off = rest[at..].find(w)? + at;
-        let flag = LAYER_FLAGS
-            .iter()
-            .chain(PANEL_FLAGS)
-            .any(|f| f.eq_ignore_ascii_case(w));
+        let flag = options::flag(w, false).is_some();
         if w.contains(['=', '"', '\'', ';']) || w == "+" || w.starts_with("--") || flag {
             break;
         }
@@ -555,7 +416,6 @@ pub fn parse(src: &str) -> Result<PlotSpec, Error> {
     let mut panels: Vec<PanelSpec> = Vec::new();
     let mut figure = FigureOpts::default();
     let mut panel: Option<PanelSpec> = None;
-    // After `+`: a type and then a file are expected.
     let mut after_plus: Option<(Option<PlotKind>, Range<usize>)> = None;
     let mut seen = Seen::default();
 
@@ -592,11 +452,9 @@ pub fn parse(src: &str) -> Result<PlotSpec, Error> {
                         span,
                     ));
                 };
-                // `+ y=yield` with no file: the same file (and x, sheet, skip) as the layer
-                // before, so several columns of one file can each get their own options.
                 let key = word.key.as_deref().unwrap_or_default().to_ascii_lowercase();
                 if after_plus.is_some()
-                    && LAYER_KEYS.contains(&key.as_str())
+                    && options::key(&key, false).is_some_and(|o| o.level == Level::Layer)
                     && let Some(prev) = p.layers.last()
                 {
                     let kind = after_plus.take().and_then(|(k, _)| k).unwrap_or(p.kind);
@@ -712,17 +570,13 @@ pub fn parse(src: &str) -> Result<PlotSpec, Error> {
                     },
                     _ => {}
                 }
-                if LAYER_FLAGS
-                    .iter()
-                    .chain(PANEL_FLAGS)
-                    .any(|f| f.eq_ignore_ascii_case(text))
-                {
+                if options::flag(text, false).is_some() {
                     continue;
                 }
                 if let Some(m) = planned(text) {
                     return Err(Error::at(format!("{text} arrives in milestone {m}"), span));
                 }
-                if FIGURE_FLAGS.iter().any(|f| f.eq_ignore_ascii_case(text)) {
+                if options::flag(text, true).is_some() {
                     return Err(Error::at(
                         format!("{text} applies to the whole figure: write --{text}"),
                         span,
@@ -746,12 +600,10 @@ pub fn parse(src: &str) -> Result<PlotSpec, Error> {
                         "unexpected word \"{text}\"{}",
                         suggestion(
                             text,
-                            LAYER_FLAGS
-                                .iter()
-                                .chain(PANEL_FLAGS)
-                                .chain(LAYER_KEYS)
-                                .chain(PANEL_KEYS)
-                                .copied()
+                            options::flags(Level::Layer)
+                                .chain(options::flags(Level::Panel))
+                                .chain(options::keys(Level::Layer))
+                                .chain(options::keys(Level::Panel))
                         )
                     )
                 };
@@ -799,8 +651,6 @@ fn finish_panel(
             span,
         )),
         Some(mut p) => {
-            // Error bars belong to plots of values at x; elsewhere err= was quietly
-            // ignored or drawn oddly (owner, round 13: "should err work with every plot?").
             for l in &p.layers {
                 use PlotKind::*;
                 let kind = l.kind;
@@ -938,7 +788,7 @@ fn apply_option(
     let value = word.value.as_str();
     let key_span = word.key_span.clone();
 
-    if LAYER_KEYS.contains(&key.as_str()) {
+    if options::key(&key, false).is_some_and(|o| o.level == Level::Layer) {
         let layer = match panel.layers.last_mut() {
             Some(l) if !waiting_for_file => l,
             _ => {
@@ -949,8 +799,6 @@ fn apply_option(
             }
         };
         match key.as_str() {
-            // Histograms and kde count the values on the x axis, so `x=a,b` gives one each
-            // (the same as y=a,b, which they also take).
             "x" if matches!(layer.kind, PlotKind::Hist | PlotKind::Kde) && word.parts.len() > 1 => {
                 layer.y = word
                     .parts
@@ -961,7 +809,6 @@ fn apply_option(
             "x" => {
                 let mut xs = word.parts.iter().map(|(name, s)| non_empty(name, s));
                 layer.x = xs.next().transpose()?;
-                // x=t1,t2 y=a,b pairs them up (the layer is split after parsing).
                 layer.pair_x = xs.collect::<Result<_, _>>()?;
             }
             "y" => {
@@ -1029,7 +876,6 @@ fn apply_option(
                 if let Some(f) = Fit::from_name(value) {
                     layer.fit = Some(f);
                 } else if crate::expr::looks_like_expr(value) {
-                    // Your own formula: checked when fitting, where the error can say more.
                     layer.fitting.formula = Some(Spanned {
                         value: value.to_owned(),
                         span: span.clone(),
@@ -1075,8 +921,6 @@ fn apply_option(
                 layer.step = StepWhere::from_name(value)
                     .ok_or_else(|| Error::at("step is pre, mid or post", span.clone()))?
             }
-            // Labels, colours, styles and markers take one value for every column, or a
-            // list in the order of the y columns: `color=orange,blue`.
             "label" => layer.label = word.parts.iter().map(|(p, _)| p.clone()).collect(),
             "color" | "colour" => {
                 layer.color = list(&word.parts, |value, span| {
@@ -1091,7 +935,6 @@ fn apply_option(
                     })
                 })?
             }
-            // `dash=` is the name now; `style=` (clashing with --style=NAME) still works.
             "style" | "dash" => {
                 layer.style = list(&word.parts, |value, span| {
                     LineStyle::from_name(value).ok_or_else(|| {
@@ -1228,7 +1071,6 @@ fn apply_option(
         "ylabel" => panel.ylabel = Some(value.to_owned()),
         "xlim" => (panel.xlim, panel.xstep) = limits_and_step(value, &span)?,
         "ylim" => (panel.ylim, panel.ystep) = limits_and_step(value, &span)?,
-        // hline=0, hline=20:"limit" (a label after a colon), several with commas.
         "hline" | "vline" | "hline2" | "vline2" => {
             let second = key.ends_with('2');
             let kind = if key.starts_with('h') {
@@ -1258,7 +1100,6 @@ fn apply_option(
                 }
             }
         }
-        // span=2:5, span=2:5:"heating".
         "span" | "yspan" | "yspan2" => {
             let second = key == "yspan2";
             let kind = if key == "span" {
@@ -1299,7 +1140,6 @@ fn apply_option(
                 }
             }
         }
-        // note="peak"@12,30 / arrow="peak"@12,30: text at a point (x may be a date).
         "note" | "arrow" => {
             let Some((text, at)) = value.rsplit_once('@') else {
                 return Err(Error::at(
@@ -1307,7 +1147,6 @@ fn apply_option(
                     span,
                 ));
             };
-            // A corner instead of a point: `note="r = 0.9"@tr`.
             let corner = LegendPos::from_name(at.trim()).filter(|c| {
                 matches!(
                     c,
@@ -1367,7 +1206,6 @@ fn apply_option(
                 corner: None,
             });
         }
-        // rect=2:5:20:25[:"label"]: x range, y range, a label inside its top left.
         "rect" => {
             let bad = || {
                 Error::at(
@@ -1393,7 +1231,6 @@ fn apply_option(
                 label,
             });
         }
-        // circle=@3.5,25.6 or circle="peak"@3.5,25.6.
         "circle" => {
             let Some((text, at)) = value.rsplit_once('@') else {
                 return Err(Error::at(
@@ -1405,7 +1242,6 @@ fn apply_option(
             let label = Some(text.trim().to_owned()).filter(|t| !t.is_empty());
             panel.shapes.push(Shape::Circle { x, y, label });
         }
-        // segment=0,20:10,30: from one point to another.
         "segment" => {
             let Some((a, b)) = value.split_once(':') else {
                 return Err(Error::at("segment is two points: segment=0,20:10,30", span));
@@ -1436,7 +1272,6 @@ fn apply_option(
                 span: key_span.end + 1..span.end,
             });
         }
-        // inset=5:8 or inset=5:8:20:25 (x range, then y range).
         "inset" => {
             let bad = || {
                 Error::at(
@@ -1672,7 +1507,6 @@ fn apply_option(
         }
         "y2lim" => (panel.y2lim, panel.y2step) = limits_and_step(value, &span)?,
         "peaks" | "dips" => {
-            // `peaks=3` how many, `peaks=storage,loss` which curves, or both: `peaks=storage,3`.
             let (numbers, names) = curve_names(value, &span);
             let n = match numbers.as_slice() {
                 [] => 1.0,
@@ -1708,7 +1542,6 @@ fn apply_option(
             }
         }
         "onset" => {
-            // `onset=20:40` the flat stretch, `onset=loss` which curve, or both.
             let (ranges, names) = curve_names(value, &span);
             let range = match ranges.as_slice() {
                 [] => None,
@@ -1837,10 +1670,10 @@ fn apply_figure(figure: &mut FigureOpts, word: &Word, span: Range<usize>) -> Res
             "letters" => figure.letters = true,
             _ => {}
         }
-        if FIGURE_FLAGS.contains(&key.as_str()) {
+        if options::flag(&key, true).is_some() {
             return Ok(());
         }
-        if FIGURE_KEYS.contains(&key.as_str()) {
+        if options::key(&key, true).is_some() {
             return Err(Error::at(format!("--{key} needs a value: --{key}=…"), span));
         }
         return Err(unknown_key(&key, span, true));
@@ -1982,22 +1815,26 @@ fn unknown_key(key: &str, span: Range<usize>, figure: bool) -> Error {
     if let Some(m) = planned(key) {
         return Error::at(format!("{key} arrives in milestone {m}"), span);
     }
-    if !figure && FIGURE_KEYS.contains(&key) {
+    if !figure && options::key(key, true).is_some() {
         return Error::at(
             format!("{key} applies to the whole figure: write --{key}=…"),
             span,
         );
     }
-    if !figure && FIGURE_FLAGS.contains(&key) {
+    if !figure && options::flag(key, true).is_some() {
         return Error::at(
             format!("{key} applies to the whole figure: write --{key}"),
             span,
         );
     }
     let candidates: Vec<&str> = if figure {
-        FIGURE_KEYS.iter().chain(FIGURE_FLAGS).copied().collect()
+        options::keys(Level::Figure)
+            .chain(options::flags(Level::Figure))
+            .collect()
     } else {
-        LAYER_KEYS.iter().chain(PANEL_KEYS).copied().collect()
+        options::keys(Level::Layer)
+            .chain(options::keys(Level::Panel))
+            .collect()
     };
     let prefix = if figure { "--" } else { "" };
     Error::at(
@@ -2289,6 +2126,17 @@ pub(crate) fn size(value: &str, span: &Range<usize>) -> Result<(f64, f64), Error
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_open_quote_is_an_error_but_still_a_word_while_typing() {
+        let src = "line a.csv y=\"Voltage (V)";
+        let err = parse(src).unwrap_err();
+        assert_eq!(err.message, "missing closing \"");
+        assert_eq!(err.span, Some(13..src.len()));
+        let last = typed_words(src).pop().unwrap();
+        assert_eq!(last.text, "y=Voltage (V)");
+        assert_eq!(last.part_starts, [13]);
+    }
+
     fn ok(src: &str) -> PlotSpec {
         parse(src).unwrap_or_else(|e| panic!("{}", e.display_with(src)))
     }
@@ -2303,7 +2151,6 @@ mod tests {
         let e = err(src);
         assert_eq!(e.message, "mean is given twice: keep one");
         assert_eq!(&src[e.span.clone().unwrap()], "mean=label");
-        // Other spellings of one option count as the same.
         assert!(
             err("line f.csv y=b color=red colour=blue")
                 .message
@@ -2324,7 +2171,6 @@ mod tests {
                 .message
                 .contains("cross is given twice")
         );
-        // Each file and each panel has its own; marks may repeat.
         ok("line a.csv y=t color=red + b.csv y=t color=blue + y=p color=green");
         ok("line a.csv y=t title=A ; line b.csv y=t title=B");
         ok(r#"line a.csv y=t hline=1 hline=2 note="a"@tr note="b"@tl"#);
@@ -2332,8 +2178,6 @@ mod tests {
 
     #[test]
     fn a_panel_option_is_written_once_wherever_it_stands() {
-        // Like --legend= for the figure: once per panel, anywhere in it (owner,
-        // 2026-11-15; the 2026-11-14 "same value on another file" exception is gone).
         for twice in [
             "line a.csv x=t y=e peaks onset + b.csv x=t y=f axis=right peaks onset",
             "line a.csv y=t peaks=3 + b.csv y=u peaks=3",
@@ -2386,7 +2230,6 @@ mod tests {
                 "marker= already turns markers on",
             ),
             ("line a.csv y=t cross", "cross=curves"),
-            // Old names are plain unknown words (owner, round 14: no rename messages).
             ("line a.csv y=t stats", "unexpected word"),
             (
                 "line a.csv y=t ; line a.csv y=t --grid=2x1",
@@ -2396,7 +2239,6 @@ mod tests {
             let e = err(both).message;
             assert!(e.contains(says), "{both}: {e}");
         }
-        // Each on its own, or on different files, is fine.
         ok("line a.csv y=t markers + b.csv y=u marker=s");
         ok("line a.csv y=t legend=tr ; line b.csv y=u legend=out");
         let p = &ok("line a.csv y=t,u cross=curves summary").panels[0];
@@ -2430,7 +2272,6 @@ mod tests {
             ),
             "line a.csv x=t y=temp color=red title=New --format=pdf"
         );
-        // Only the last file's and the last panel's options are replaced.
         assert_eq!(
             with_more(
                 "line a.csv y=t color=red + b.csv y=t color=blue mean",
@@ -2478,7 +2319,6 @@ mod tests {
         let fixed = format!("{}{text}{}", &src[..range.start], &src[range.end..]);
         assert!(parse(&fixed).is_ok(), "{fixed}");
         assert!(e.message.contains("quotes"), "{}", e.message);
-        // Not after a quoted value or a plain word.
         assert!(err("line d.csv y=\"a\" b").fix.is_none());
     }
 
@@ -2634,7 +2474,6 @@ mod tests {
         assert_eq!(l[1].fit, Some(Fit::Log));
         assert_eq!(l[0].fit, Some(Fit::Poly(1)));
         assert_eq!(l[2].kind, PlotKind::Scatter);
-        // A flag alone after + still needs a file.
         assert!(
             err("line f.csv y=a + markers")
                 .message
@@ -2684,7 +2523,6 @@ mod tests {
                 .message
                 .contains("marker")
         );
-        // Every shape's name reads back as itself (style files store names).
         for m in Marker::CYCLE {
             assert_eq!(Marker::from_name(m.name()), Some(m));
         }
@@ -2764,7 +2602,6 @@ mod tests {
         assert!(err("line a.csv inset=5").message.contains("x range"));
         assert!(err("line a.csv inset_at=middle").message.contains("corner"));
         assert!(err("fft a.csv scale=loud").message.contains("amplitude"));
-        // Every journal size is between 1 and 40 inches wide.
         for (name, _, _) in JOURNALS {
             assert!(size(name, &(0..0)).is_ok(), "{name}");
         }
@@ -2796,7 +2633,6 @@ mod tests {
         let src = "line a.csv colour=mauve";
         let e = err(src);
         assert_eq!(&src[e.span.unwrap()], "mauve");
-        // In a list, the wrong one.
         let src = "line a.csv y=b,c color=orange,mauve";
         assert_eq!(&src[err(src).span.unwrap()], "mauve");
     }
@@ -2864,7 +2700,6 @@ mod tests {
             Cross::Levels(vec![50.0, 80.0])
         );
         assert_eq!(s.panels[0].fit_stats, Some(LegendPos::Best));
-        // Residual plot types, also after + without a file.
         let s = ok(
             "scatter f.csv x=a y=b fit=linear + resid y=b fit=linear axis=right ; qq f.csv y=b fit=exp",
         );
@@ -2892,7 +2727,6 @@ mod tests {
 
     #[test]
     fn round_8_options() {
-        // Colour by a number column.
         let s = ok("scatter f.csv x=a y=b c=temp cmap=magma zlabel=T");
         assert_eq!(s.panels[0].layers[0].c.as_ref().unwrap().value, "temp");
         assert!(
@@ -2900,14 +2734,12 @@ mod tests {
                 .message
                 .contains("one number column")
         );
-        // A residuals histogram is a flag on resid; `hist` after + is still the type.
         let s = ok("resid f.csv x=a y=b fit=linear hist bins=12");
         assert!(s.panels[0].resid_hist);
         assert_eq!(s.panels[0].bins, Some(12));
         let s = ok("line f.csv x=a y=b + hist g.csv y=b");
         assert!(!s.panels[0].resid_hist);
         assert_eq!(s.panels[0].layers[1].kind, PlotKind::Hist);
-        // What a crossing's label shows.
         let s = ok("line f.csv y=a,b cross=curves crosslabel=xy");
         assert_eq!(
             s.panels[0].cross_label.as_ref().unwrap().value,
@@ -2915,7 +2747,6 @@ mod tests {
         );
         assert_eq!(CrossLabel::Xy.text(1.5, 20.0), "(1.5, 20)");
         assert_eq!(CrossLabel::Off.text(1.5, 20.0), "");
-        // A broken axis, panel sizes and one legend for the figure.
         let s = ok(
             "bar f.csv x=a y=b ybreak=20:460 ; line f.csv y=b --layout=1x2 --widths=2,1 --heights=1 --legend=bottom",
         );
@@ -2961,17 +2792,14 @@ mod tests {
         assert_eq!(l.color.len(), 2);
         assert_eq!(l.style, vec![LineStyle::Solid, LineStyle::Dashed]);
         assert_eq!(l.label, vec!["B".to_owned(), "C".to_owned()]);
-        // The new names: dash= for style=, --layout= (--grid= is refused now).
         let s = ok("line a.csv y=b,c dash=dotted,dashed ; line a.csv y=b --layout=2x1");
         assert_eq!(
             s.panels[0].layers[0].style,
             vec![LineStyle::Dotted, LineStyle::Dashed]
         );
         assert_eq!(s.figure.grid, Some((2, 1)));
-        // A quoted comma stays inside one label.
         let s = ok(r#"line a.csv y=b label="Run A, warm""#);
         assert_eq!(s.panels[0].layers[0].label, vec!["Run A, warm".to_owned()]);
-        // x=t1,t2 y=a,b: two layers, each with its own colour.
         let s = ok("scatter a.csv x=t1,t2 y=a,b color=orange,blue err=e1,e2");
         let ls = &s.panels[0].layers;
         assert_eq!(ls.len(), 2);
@@ -2984,7 +2812,6 @@ mod tests {
         );
         assert_eq!(ls[1].color, vec![Color::parse("blue").unwrap()]);
         assert_eq!(ls[1].err[0].value, "e2");
-        // A comma inside brackets or backticks is part of a calculation, not a new column.
         let s = ok("line a.csv y=smooth(temp,5),`a,b`,c smooth=3");
         let ys: Vec<_> = s.panels[0].layers[0]
             .y
@@ -2993,7 +2820,6 @@ mod tests {
             .collect();
         assert_eq!(ys, ["smooth(temp,5)", "`a,b`", "c"]);
         assert_eq!(s.panels[0].layers[0].smooth, Some(3));
-        // Counts that don't match point at the x columns.
         let src = "line a.csv x=t1,t2 y=a,b,c";
         let e = err(src);
         assert!(e.message.contains("pair up"), "{}", e.message);

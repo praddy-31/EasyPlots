@@ -1,10 +1,6 @@
-// The Help tab: docs/FEATURES.md (bundled into the app when it's built), drawn as headings,
-// tables, lists and paragraphs, with a search box that keeps only the matching rows.
 import features from "../../../docs/FEATURES.md?raw";
 import { commandMap, mapMatches } from "./commandmap";
 
-/** Pictures FEATURES.md may show (`![alt](name)`): the command map is drawn live
- *  (commandmap.ts) in place of its picture. */
 const IMAGES: Record<string, string> = { "command-map.svg": "map" };
 
 type Block =
@@ -18,7 +14,6 @@ interface Section {
   blocks: Block[];
 }
 
-/** Split the Markdown into sections (## headings) of tables, lists and paragraphs. */
 function parse(md: string): Section[] {
   const sections: Section[] = [{ title: "", blocks: [] }];
   const cells = (line: string) =>
@@ -37,7 +32,7 @@ function parse(md: string): Section[] {
     } else if (line.startsWith("|")) {
       const head = cells(line);
       const rows: string[][] = [];
-      i += 1; // the |---| line
+      i += 1;
       while (lines[i + 1]?.startsWith("|")) rows.push(cells(lines[++i]));
       blocks.push({ kind: "table", head, rows });
     } else if (line.startsWith("- ")) {
@@ -59,7 +54,6 @@ function parse(md: string): Section[] {
 
 const escape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-/** `code`, **bold** and *italic*, with the search words marked. */
 function inline(s: string, words: string[]): string {
   const mark = (t: string) =>
     words.reduce((acc, w) => acc.replace(new RegExp(`(${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})(?![^<]*>)`, "gi"), "<mark>$1</mark>"), t);
@@ -75,14 +69,13 @@ function inline(s: string, words: string[]): string {
 
 const sections = parse(features);
 
-/** The help, keeping only what matches every word typed (all of it with no words). */
 export function helpView(): HTMLElement {
   const box = document.createElement("div");
   box.className = "help";
   const search = document.createElement("input");
   search.type = "text";
   search.placeholder = "Search the help: fit, colour, skip, ⌘P…";
-  search.className = "help-search";
+  search.className = "field help-search";
   const body = document.createElement("div");
   const draw = () => {
     const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
@@ -113,7 +106,9 @@ export function helpView(): HTMLElement {
       }
       if (inner) html += (s.title ? `<h2>${inline(s.title, words)}</h2>` : "") + inner;
     }
-    body.innerHTML = html || `<p class="muted">Nothing matches “${escape(search.value)}”.</p>`;
+    body.innerHTML =
+      html ||
+      `<div class="empty"><div><div class="empty-title">Nothing in the help matches “${escape(search.value)}”</div><div class="empty-body">Try one word, an option name (fit=, bins=) or a key (⌘P).</div></div></div>`;
     for (const slot of body.querySelectorAll<HTMLElement>(".map-slot")) slot.replaceWith(commandMap(words));
   };
   search.addEventListener("input", draw);

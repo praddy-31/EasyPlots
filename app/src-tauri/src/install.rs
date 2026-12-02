@@ -1,7 +1,3 @@
-//! "Install Terminal Command…": links `/usr/local/bin/easyplots` to this app's program, so
-//! `easyplots …` works in any Terminal window. The app runs the terminal command when it is
-//! started under that name (see `main.rs`). Asks for the password once if needed.
-
 #[cfg(target_os = "macos")]
 pub fn install_terminal_command() {
     std::thread::spawn(|| {
@@ -32,7 +28,6 @@ fn install() -> Result<(), String> {
                 .into(),
         );
     }
-    // Without a password if /usr/local/bin is writable (e.g. set up by Homebrew)…
     let link = Path::new(LINK);
     let direct = (|| -> std::io::Result<()> {
         std::fs::create_dir_all("/usr/local/bin")?;
@@ -44,7 +39,6 @@ fn install() -> Result<(), String> {
     if direct.is_ok() {
         return Ok(());
     }
-    // …otherwise macOS asks for the administrator password.
     let shell = format!(
         "mkdir -p /usr/local/bin && ln -sf {} {LINK}",
         shell_quote(&exe_text)

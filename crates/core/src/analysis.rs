@@ -7,6 +7,8 @@
 //! Everything here works on plain x and y lists and knows nothing about drawing; `figure.rs`
 //! turns the results into marks on the plot and lines for the Terminal.
 
+use std::ops::RangeInclusive;
+
 /// The slope dy/dx at each row, from its neighbours in row order (central differences;
 /// one-sided at the ends). Rows are taken in file order, so a heating-then-cooling scan
 /// keeps its two halves apart. A gap, or two rows at the same x, gives a gap.
@@ -130,7 +132,6 @@ pub fn peaks(xs: &[f64], ys: &[f64], n: usize, dips: bool) -> Vec<Peak> {
     let least = 0.05 * (hi - lo);
     let mut found: Vec<Peak> = (1..ys.len() - 1)
         .filter(|&i| ys[i] > ys[i - 1] && ys[i] >= ys[i + 1])
-        // A flat top counts once: its first point, if the ground falls after the flat.
         .filter(|&i| {
             let end = (i..ys.len()).find(|&j| ys[j] != ys[i]);
             end.is_some_and(|j| ys[j] < ys[i])
@@ -213,6 +214,42 @@ pub struct Onset {
     pub steepest: (f64, f64),
 }
 
+/// The tangent's points have at least this share of the steepest slope (within 3 % of it).
+const TANGENT_SLOPE_SHARE: f64 = 0.97;
+/// The tangent takes at least this many points on each side, steep or not.
+const TANGENT_LEAST_REACH: usize = 2;
+
+/// The point whose y is farthest from where the curve starts: a step's far end, or a peak's
+/// top, so only its rising side is searched for the onset.
+fn farthest_from_start(ys: &[f64]) -> usize {
+    ys.iter()
+        .enumerate()
+        .max_by(|a, b| (a.1 - ys[0]).abs().total_cmp(&(b.1 - ys[0]).abs()))
+        .map_or(ys.len() - 1, |(i, _)| i)
+}
+
+fn steepest(slopes: &[f64], within: RangeInclusive<usize>) -> Option<usize> {
+    within
+        .filter(|&i| slopes[i].is_finite())
+        .max_by(|&a, &b| slopes[a].abs().total_cmp(&slopes[b].abs()))
+}
+
+/// The steep stretch around point `k` (at most `reach` points each side).
+fn tangent_window(slopes: &[f64], k: usize, reach: usize) -> RangeInclusive<usize> {
+    let top = slopes[k].abs();
+    let steep = |i: usize| slopes[i].is_finite() && slopes[i].abs() >= TANGENT_SLOPE_SHARE * top;
+    let near = |away: usize| away < TANGENT_LEAST_REACH;
+    let mut a = k;
+    while a > 0 && k - a < reach && (near(k - a) || steep(a - 1)) {
+        a -= 1;
+    }
+    let mut b = k;
+    while b + 1 < slopes.len() && b - k < reach && (near(b - k) || steep(b + 1)) {
+        b += 1;
+    }
+    a..=b
+}
+
 /// The onset of a step (a glass transition, a melting peak's start, a modulus drop): where
 /// the baseline before the step crosses the tangent at its steepest point. The baseline is
 /// a straight line fitted to `base` (an x range) or, without one, to the first third of
@@ -222,48 +259,20 @@ pub fn onset(xs: &[f64], ys: &[f64], base: Option<(f64, f64)>) -> Result<Onset, 
     if p.len() < 8 {
         return Err("needs at least 8 points".into());
     }
-    // The steepest point, on a lightly smoothed slope so one noisy pair can't win.
     let px: Vec<f64> = p.iter().map(|q| q.0).collect();
     let py: Vec<f64> = p.iter().map(|q| q.1).collect();
     let w = (p.len() / 50).max(2);
     let raw = slope(&px, &py);
     let smooth = crate::expr::moving_average(&raw, 2 * w + 1);
-    // Only up to the point farthest from where the curve starts: for a step that is the
-    // whole curve, for a peak its rising side (the onset is where the peak begins).
-    let far = py
-        .iter()
-        .enumerate()
-        .max_by(|a, b| (a.1 - py[0]).abs().total_cmp(&(b.1 - py[0]).abs()))
-        .map_or(p.len() - 1, |(i, _)| i);
-    let (coarse, _) = smooth
-        .iter()
-        .enumerate()
-        .take(far + 1)
-        .filter(|(_, s)| s.is_finite())
-        .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
-        .ok_or("the curve has no slope to measure")?;
-    // The wide smoothing finds the right stretch but blurs a narrow peak's flank (a 3 °C
-    // peak in a 300 °C scan), so look again near it on a barely smoothed slope.
+    let rise_end = farthest_from_start(&py);
+    // Wide smoothing so one noisy pair can't win. It blurs a narrow peak's flank (3 °C in a
+    // 300 °C scan), so look again nearby on a barely smoothed slope.
+    let coarse = steepest(&smooth, 0..=rise_end).ok_or("the curve has no slope to measure")?;
     let fine = crate::expr::moving_average(&raw, 5);
     let lo = coarse.saturating_sub(w);
-    let hi = (coarse + w).min(far).max(lo);
-    let k = (lo..=hi)
-        .filter(|&i| fine[i].is_finite())
-        .max_by(|&a, &b| fine[a].abs().total_cmp(&fine[b].abs()))
-        .unwrap_or(coarse);
-    // The tangent: a straight line through the steepest stretch only, where the slope is
-    // within 3 % of its steepest (at least 2 points each side, at most `w`).
-    let top = fine[k].abs();
-    let steep = |i: usize| fine[i].is_finite() && fine[i].abs() >= 0.97 * top;
-    let mut a = k;
-    while a > 0 && k - a < w && (k - a < 2 || steep(a - 1)) {
-        a -= 1;
-    }
-    let mut b = k;
-    while b + 1 < p.len() && b - k < w && (b - k < 2 || steep(b + 1)) {
-        b += 1;
-    }
-    let around = &p[a..=b];
+    let hi = (coarse + w).min(rise_end).max(lo);
+    let k = steepest(&fine, lo..=hi).unwrap_or(coarse);
+    let around = &p[tangent_window(&fine, k, w)];
     let tangent = Line::through(around).ok_or("the steepest part is a single x value")?;
     let base_range = match base {
         Some((a, b)) => (a.min(b), a.max(b)),
@@ -314,7 +323,6 @@ pub fn level_crossings(xs: &[f64], ys: &[f64], level: f64) -> Vec<(f64, f64)> {
         .map(|(x, y)| (*x, *y - level))
         .collect();
     let mut out = Vec::new();
-    // The last row off the level, and where a run of rows exactly on it began.
     let mut last: Option<(f64, f64)> = None;
     let mut on_level: Option<f64> = None;
     for &(x, d) in &pts {
@@ -362,7 +370,6 @@ pub fn curve_crossings(ax: &[f64], ay: &[f64], bx: &[f64], by: &[f64]) -> Vec<(f
     for (k, &(x, ya, yb)) in d.iter().enumerate() {
         let diff = ya - yb;
         if diff == 0.0 {
-            // Touching: a crossing if the sides before and after differ.
             let next = d[k + 1..].iter().map(|p| p.1 - p.2).find(|v| *v != 0.0);
             if last_side != 0.0 && next.is_some_and(|n| n * last_side < 0.0) {
                 out.push((x, ya));
@@ -398,14 +405,11 @@ pub fn baseline(
         .filter(|(x, y)| x.is_finite() && y.is_finite())
         .map(|(x, y)| (*x, *y))
         .collect();
-    let (lo, hi) = finite
-        .iter()
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| {
-            (a.min(p.0), b.max(p.0))
-        });
-    if hi.partial_cmp(&lo) != Some(std::cmp::Ordering::Greater) {
+    let Some((lo, hi)) =
+        crate::data::finite_range(finite.iter().map(|p| p.0)).filter(|(lo, hi)| hi > lo)
+    else {
         return Err("needs at least two different x values".into());
-    }
+    };
     let ranges: Vec<(f64, f64)> = if ranges.is_empty() {
         let tenth = (hi - lo) / 10.0;
         vec![(lo, lo + tenth), (hi - tenth, hi)]
@@ -519,8 +523,6 @@ pub fn qq(values: &[f64]) -> Option<(Vec<f64>, Vec<f64>, (f64, f64))> {
     let z: Vec<f64> = (0..v.len())
         .map(|i| normal_quantile((i as f64 + 1.0 - 0.375) / (n + 0.25)))
         .collect();
-    // Both read at the same rank (a quarter and three quarters of the way along), so
-    // values that are exactly normal lie on the line even for a few points.
     let at = |list: &[f64], p: f64| {
         let at = p * (n - 1.0);
         let (i, f) = (at.floor() as usize, at.fract());
@@ -549,7 +551,6 @@ mod tests {
         let xs: Vec<f64> = (0..=10).map(f64::from).collect();
         let ys: Vec<f64> = xs.iter().map(|x| x * x).collect();
         let s = slope(&xs, &ys);
-        // Central differences are exact for a parabola inside; one-sided at the ends.
         assert_eq!(s[5], 10.0);
         assert_eq!(s[0], 1.0);
         assert_eq!(s[10], 19.0);
@@ -565,19 +566,16 @@ mod tests {
         let gap = integral(&xs, &[2.0, f64::NAN, 2.0, 2.0, 2.0]);
         assert!(gap[1].is_nan());
         assert_eq!(gap[2], 4.0);
-        // y = x from 1 to 3 (ends between points): (9 - 1) / 2 = 4.
         let (a, outline) = area(&xs, &xs, (1.5, 3.5)).unwrap();
         assert!(close(a, (3.5f64.powi(2) - 1.5f64.powi(2)) / 2.0, 1e-12));
         assert_eq!(outline.first(), Some(&(1.5, 1.5)));
         assert_eq!(outline.last(), Some(&(3.5, 3.5)));
-        // Clipped to the data, and out of range is an error.
         assert_eq!(area(&xs, &xs, (-5.0, 9.0)).unwrap().0, 8.0);
         assert!(area(&xs, &xs, (6.0, 9.0)).is_err());
     }
 
     #[test]
     fn peaks_by_prominence() {
-        // Two bumps on a slope plus small noise wiggles that must not count.
         let xs: Vec<f64> = (0..400).map(|i| i as f64 * 0.05).collect();
         let ys: Vec<f64> = xs
             .iter()
@@ -593,11 +591,9 @@ mod tests {
         assert!(close(found[0].x, 5.0, 0.1));
         assert!(close(found[1].x, 14.0, 0.15));
         assert_eq!(peaks(&xs, &ys, 1, false).len(), 1);
-        // The dip between them.
         let d = peaks(&xs, &ys, 1, true);
         assert_eq!(d.len(), 1);
         assert!(d[0].x > 7.0 && d[0].x < 12.0, "{d:?}");
-        // A curve that only rises has no peak (its top is an end point).
         assert!(peaks(&xs, &xs, 1, false).is_empty());
     }
 
@@ -612,19 +608,15 @@ mod tests {
 
     #[test]
     fn onset_of_a_step_down() {
-        // A modulus-like curve: flat at 1000 with a slight slope, dropping around x = 60.
         let xs: Vec<f64> = (0..=200).map(|i| i as f64 * 0.5).collect();
         let ys: Vec<f64> = xs
             .iter()
             .map(|x| 1000.0 - 0.5 * x - 900.0 / (1.0 + (-(x - 60.0) / 3.0).exp()))
             .collect();
         let o = onset(&xs, &ys, None).unwrap();
-        // The logistic's tangent at 60 has slope -75 - 0.5; it meets the baseline at about
-        // 60 - 450/75 = 54.
         assert!(close(o.steepest.0, 60.0, 0.6), "{o:?}");
         assert!(close(o.x, 54.0, 0.5), "{o:?}");
         assert!(close(o.baseline.slope, -0.5, 0.05), "{o:?}");
-        // With the baseline range given.
         let given = onset(&xs, &ys, Some((10.0, 40.0))).unwrap();
         assert!(close(given.x, o.x, 0.5));
         assert!(onset(&xs, &ys, Some((10.0, 10.2))).is_err());
@@ -633,7 +625,6 @@ mod tests {
 
     #[test]
     fn onset_of_a_peak_is_on_its_rising_side() {
-        // A melting-like peak at 100 (width 8): steepest rise at 100 - 8/sqrt(2) ≈ 94.3.
         let xs: Vec<f64> = (0..=140).map(|i| 20.0 + i as f64).collect();
         let ys: Vec<f64> = xs
             .iter()
@@ -641,14 +632,11 @@ mod tests {
             .collect();
         let o = onset(&xs, &ys, None).unwrap();
         assert!(o.steepest.0 < 100.0, "{o:?}");
-        // The exact two-tangent onset of a Gaussian: 100 - 8·√2 ≈ 88.7.
         assert!(close(o.x, 100.0 - 8.0 * 2f64.sqrt(), 0.4), "{o:?}");
     }
 
     #[test]
     fn onset_of_a_narrow_peak_in_a_long_scan() {
-        // A DSC-like peak 3 °C wide in a 0–300 °C scan of 3001 points: the old tangent,
-        // fitted over 4 % of all points (12 °C), gave 151 instead of 155.8.
         let xs: Vec<f64> = (0..=3000).map(|i| i as f64 * 0.1).collect();
         let ys: Vec<f64> = xs
             .iter()
@@ -656,7 +644,6 @@ mod tests {
             .collect();
         let o = onset(&xs, &ys, Some((100.0, 140.0))).unwrap();
         assert!(close(o.x, 160.0 - 3.0 * 2f64.sqrt(), 0.15), "{o:?}");
-        // A step with a known onset (100 - 2·4 = 92).
         let ys: Vec<f64> = xs
             .iter()
             .map(|x| 10.0 / (1.0 + (-(x - 100.0) / 4.0).exp()))
@@ -667,7 +654,6 @@ mod tests {
 
     #[test]
     fn onset_survives_noise() {
-        // The same peak with noise (a fixed pseudo-random sequence): still near 155.8.
         let mut seed = 7u64;
         let xs: Vec<f64> = (0..=3000).map(|i| i as f64 * 0.1).collect();
         let ys: Vec<f64> = xs
@@ -686,28 +672,22 @@ mod tests {
 
     #[test]
     fn crossings() {
-        // A rise then a fall through 5: crossed twice, in row order.
         let x = [0.0, 1.0, 2.0, 3.0, 4.0];
         let y = [0.0, 10.0, 10.0, 0.0, 0.0];
         let c = level_crossings(&x, &y, 5.0);
         assert_eq!(c.len(), 2);
         assert!(close(c[0].0, 0.5, 1e-12) && close(c[1].0, 2.5, 1e-12));
-        // Touching the level without going through isn't a crossing.
         assert!(level_crossings(&x, &[0.0, 5.0, 0.0, 0.0, 0.0], 5.0).is_empty());
-        // Resting on it then going through counts once, where it got there.
         let c = level_crossings(&x, &[0.0, 5.0, 5.0, 9.0, 9.0], 5.0);
         assert_eq!(c, vec![(1.0, 5.0)]);
-        // y = x and y = 4 − x cross at (2, 2), also when the x values differ.
         let c = curve_crossings(&x, &x, &[0.5, 3.5], &[3.5, 0.5]);
         assert_eq!(c.len(), 1);
         assert!(close(c[0].0, 2.0, 1e-12) && close(c[0].1, 2.0, 1e-12));
-        // Curves that don't overlap in x don't cross.
         assert!(curve_crossings(&[0.0, 1.0], &[0.0, 1.0], &[2.0, 3.0], &[1.0, 0.0]).is_empty());
     }
 
     #[test]
     fn baselines() {
-        // y = 3 + 0.5x + 0.01x², with a bump in the middle that the ranges leave out.
         let x: Vec<f64> = (0..=100).map(f64::from).collect();
         let y: Vec<f64> = x
             .iter()
@@ -716,10 +696,8 @@ mod tests {
         let (c, used) = baseline(&x, &y, 2, &[(0.0, 20.0), (80.0, 100.0)]).unwrap();
         assert!(close(c[0], 3.0, 1e-6) && close(c[1], 0.5, 1e-6) && close(c[2], 0.01, 1e-8));
         assert_eq!(used.len(), 2);
-        // No ranges: the first and last tenth.
         let (_, used) = baseline(&x, &y, 1, &[]).unwrap();
         assert_eq!(used, vec![(0.0, 10.0), (90.0, 100.0)]);
-        // A constant is the mean of the points in range.
         let (c, _) = baseline(&x, &x, 0, &[(0.0, 2.0)]).unwrap();
         assert!(close(c[0], 1.0, 1e-12));
         assert!(
@@ -736,7 +714,6 @@ mod tests {
         assert!(close(normal_quantile(0.975), 1.959964, 1e-6));
         assert!(close(normal_quantile(0.01), -2.326348, 1e-6));
         assert!(normal_quantile(1.0).is_nan());
-        // Values that are exactly normal quantiles lie on the reference line y = 2 + 3z.
         let n = 9.0;
         let v: Vec<f64> = (0..9)
             .map(|i| 2.0 + 3.0 * normal_quantile((f64::from(i) + 1.0 - 0.375) / (n + 0.25)))

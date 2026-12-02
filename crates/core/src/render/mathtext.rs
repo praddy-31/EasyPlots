@@ -1,12 +1,3 @@
-//! Maths in labels: text between `$…$` uses a small part of LaTeX (see `docs/SPEC.md`):
-//! superscripts and subscripts (`x^2`, `T_{max}`, nested once more), Greek letters
-//! (`\alpha`, `\Delta`), common symbols (`\pm`, `\times`, `\degree`, `\leq`, `\infty`…),
-//! `\sqrt{…}`, `\frac{a}{b}` (written a/b), and `\mathrm{…}` / `\text{…}` for upright text.
-//! Single Latin letters in maths are italic, as in LaTeX. `\$` is a plain dollar sign.
-//!
-//! A label becomes a list of runs (text with a style and a raise); `to_svg` writes them as
-//! `<tspan>`s and `width` measures them, so layout stays exact.
-
 use std::fmt::Write;
 
 use super::escape;
@@ -20,7 +11,6 @@ pub struct Run {
     pub level: i32,
 }
 
-/// Size factor and baseline raise (in units of the font size) for a script level.
 fn level_metrics(level: i32) -> (f64, f64) {
     match level {
         0 => (1.0, 0.0),
@@ -64,7 +54,6 @@ pub fn parse(s: &str) -> Vec<Run> {
                     }
                 }
                 if !closed {
-                    // A lone $ is just a dollar sign.
                     plain.push('$');
                     plain.push_str(&body);
                     continue;
@@ -97,8 +86,6 @@ fn push(runs: &mut Vec<Run>, text: String, italic: bool, level: i32) {
     });
 }
 
-/// Read a `{…}` group (or one character / one command) starting at `i`; returns the group's
-/// characters and the index after it.
 fn group(cs: &[char], mut i: usize) -> (Vec<char>, usize) {
     while i < cs.len() && cs[i] == ' ' {
         i += 1;
@@ -131,7 +118,7 @@ fn group(cs: &[char], mut i: usize) -> (Vec<char>, usize) {
             i += 1;
         }
         if i == start + 1 && i < cs.len() {
-            i += 1; // a one-character command like \, or \$
+            i += 1;
         }
         return (cs[start..i].to_vec(), i);
     }
@@ -214,8 +201,6 @@ fn math(cs: &[char], level: i32, upright: bool, runs: &mut Vec<Run>) {
 const RELATIONS: &str = "=<>≤≥≠≈∼∝→←";
 const BINARY: &str = "+−±∓×·÷";
 
-/// Push maths text, with space around relations (a = b) and a smaller space around
-/// binary operators (a + b), as LaTeX does. Not in scripts, and not for a sign (−3).
 fn push_spaced(runs: &mut Vec<Run>, s: &str, italic: bool, level: i32) {
     let mut cs = s.chars();
     let (Some(c), None) = (cs.next(), cs.next()) else {
@@ -246,7 +231,6 @@ fn push_spaced(runs: &mut Vec<Run>, s: &str, italic: bool, level: i32) {
     }
 }
 
-/// LaTeX command → (text, italic). Lower-case Greek is italic, as in LaTeX.
 fn symbol(name: &str) -> Option<(&'static str, bool)> {
     const GREEK: &[(&str, &str)] = &[
         ("alpha", "α"),
@@ -394,10 +378,8 @@ pub fn to_svg(font: Font, s: &str, size: f64, left: Option<f64>) -> String {
     for r in runs {
         let (scale, raise) = level_metrics(r.level);
         let shift = raise * size;
-        // dy moves the baseline relative to the previous run, so undo the last raise.
         let mut dy = -(shift - raised);
         raised = shift;
-        // Pieces of the run that need another font.
         let mut pieces: Vec<(Option<&str>, String)> = Vec::new();
         for c in r.text.chars() {
             let fam = text::fallback_family(font, c, r.italic);
@@ -488,7 +470,6 @@ mod tests {
 
     #[test]
     fn missing_glyphs_fall_back() {
-        // Latin Modern has no Greek; STIX Two Text has no ≈.
         let svg = to_svg(Font::LatinModern, "$\\alpha \\approx 1$", 10.0, Some(0.0));
         assert!(svg.contains("font-family=\"'STIX Two Text'\">α"), "{svg}");
         assert!(svg.contains("font-family=\"'STIX Two Math'\">≈"), "{svg}");

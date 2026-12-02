@@ -27,27 +27,64 @@ pub struct Preset {
 
 #[derive(Debug)]
 pub struct History {
-    path: PathBuf,
+    save_to: Option<PathBuf>,
     cap: usize,
     commands: Vec<String>,
     presets: Vec<Preset>,
 }
 
 impl History {
-    /// Load the history file; a missing or unreadable file starts an empty history.
-    pub fn load(path: &Path, cap: usize) -> History {
-        let file = std::fs::read_to_string(path)
-            .ok()
-            .and_then(|t| toml::from_str::<File>(&t).ok())
-            .unwrap_or_default();
+    /// Load the history file; a missing file starts an empty history. A file that can't be
+    /// read is moved aside to `history.toml.broken-DATE` and named in the returned warning,
+    /// whose first line is the short form and the rest the details.
+    pub fn load(path: &Path, cap: usize) -> (History, Option<String>) {
+        let read = match std::fs::read_to_string(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(File::default()),
+            Err(e) => Err(e.to_string()),
+            Ok(text) => toml::from_str::<File>(&text).map_err(|e| e.message().to_owned()),
+        };
+        let (file, save_to, warning) = match read {
+            Ok(file) => (file, Some(path.to_path_buf()), None),
+            Err(why) => {
+                let mut aside = path.as_os_str().to_owned();
+                aside.push(
+                    chrono::Local::now()
+                        .format(".broken-%Y-%m-%d-%H%M%S")
+                        .to_string(),
+                );
+                let aside = PathBuf::from(aside);
+                match std::fs::rename(path, &aside) {
+                    Ok(()) => (
+                        File::default(),
+                        Some(path.to_path_buf()),
+                        Some(format!(
+                            "{} was unreadable, kept as {}\n{} could not be read ({why}); it was kept as {} and a new history started",
+                            file_name(path),
+                            file_name(&aside),
+                            path.display(),
+                            aside.display()
+                        )),
+                    ),
+                    Err(e) => (
+                        File::default(),
+                        None,
+                        Some(format!(
+                            "{} is unreadable: history is not saved until it is fixed\n{} could not be read ({why}) or moved aside ({e})",
+                            file_name(path),
+                            path.display()
+                        )),
+                    ),
+                }
+            }
+        };
         let mut h = History {
-            path: path.to_path_buf(),
+            save_to,
             cap: cap.max(1),
             commands: file.commands,
             presets: file.presets,
         };
         h.commands.truncate(h.cap);
-        h
+        (h, warning)
     }
 
     pub fn commands(&self) -> &[String] {
@@ -120,21 +157,26 @@ impl History {
     }
 
     fn save(&self) -> Result<(), Error> {
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)
-                .map_err(|e| Error::new(format!("cannot create {}: {e}", dir.display())))?;
-        }
+        let Some(path) = &self.save_to else {
+            return Ok(());
+        };
         let text = toml::to_string(&File {
             commands: self.commands.clone(),
             presets: self.presets.clone(),
         })
         .map_err(|e| Error::new(e.to_string()))?;
-        std::fs::write(
-            &self.path,
-            format!("# EasyPlots command history, newest first\n{text}"),
+        crate::write_atomically(
+            path,
+            &format!("# EasyPlots command history, newest first\n{text}"),
         )
-        .map_err(|e| Error::new(format!("cannot write {}: {e}", self.path.display())))
     }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// The preset's command with `file` in place of its first file (and of every later layer
@@ -168,6 +210,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_file_that_does_not_parse_is_kept() {
+        let dir = std::env::temp_dir().join(format!("easyplots-broken-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("history.toml");
+        let text = "commands = [\"line a.csv\"]\n[[preset]]\nname = \"thesis\"\ncommand = \"line a.csv\"\nfoo = \n";
+        std::fs::write(&path, text).unwrap();
+        let (mut h, warning) = History::load(&path, 10);
+        h.push("bar b.csv").unwrap();
+        let kept: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p != &path)
+            .collect();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert_eq!(std::fs::read_to_string(&kept[0]).unwrap(), text);
+        let warning = warning.unwrap();
+        let (short, details) = warning.split_once('\n').unwrap();
+        assert_eq!(
+            short,
+            format!(
+                "history.toml was unreadable, kept as {}",
+                file_name(&kept[0])
+            )
+        );
+        assert!(details.contains(&kept[0].display().to_string()));
+        assert_eq!(History::load(&path, 10).0.commands(), ["bar b.csv"]);
+        let (_, none) = History::load(&dir.join("missing.toml"), 10);
+        assert!(none.is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn presets_swap_the_file() {
         assert_eq!(
             with_file(
@@ -180,13 +255,13 @@ mod tests {
         let path =
             std::env::temp_dir().join(format!("easyplots-presets-{}.toml", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        let mut h = History::load(&path, 10);
+        let mut h = History::load(&path, 10).0;
         h.push("bar x.csv").unwrap();
         h.save_preset("thesis", "line a.csv x=t y=temp --style=thesis")
             .unwrap();
         assert!(h.save_preset("two words", "line a.csv").is_err());
         assert!(h.save_preset("bad", "lnie a.csv").is_err());
-        let again = History::load(&path, 10);
+        let again = History::load(&path, 10).0;
         assert_eq!(
             again.preset("THESIS").unwrap().command,
             "line a.csv x=t y=temp --style=thesis"
@@ -194,7 +269,7 @@ mod tests {
         assert_eq!(again.commands(), ["bar x.csv"]);
         let mut again = again;
         again.delete_preset("thesis").unwrap();
-        assert!(History::load(&path, 10).presets().is_empty());
+        assert!(History::load(&path, 10).0.presets().is_empty());
         let _ = std::fs::remove_file(&path);
     }
 
@@ -203,7 +278,7 @@ mod tests {
         let path =
             std::env::temp_dir().join(format!("easyplots-history-{}.toml", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        let mut h = History::load(&path, 3);
+        let mut h = History::load(&path, 3).0;
         for c in [
             "line a.csv",
             "bar b.csv",
@@ -217,7 +292,7 @@ mod tests {
             h.commands(),
             ["line \"x y.csv\"", "scatter c.csv", "line a.csv"]
         );
-        let again = History::load(&path, 10);
+        let again = History::load(&path, 10).0;
         assert_eq!(again.commands(), h.commands());
         let _ = std::fs::remove_file(&path);
     }

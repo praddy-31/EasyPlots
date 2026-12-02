@@ -1,12 +1,8 @@
-//! `easyplots`: the terminal command. It takes the same command text as the launcher
-//! (see `docs/SPEC.md`) and saves the plot in the output folder from `config.toml`.
-//!
 //! This is a library so the Mac app can run it too: EasyPlots.app links itself as
 //! `/usr/local/bin/easyplots` and calls `run` when started under that name.
 
 use std::path::PathBuf;
 
-use easyplots_core::data::ColumnKind;
 use easyplots_core::data::Stats;
 use easyplots_core::{Config, Engine};
 
@@ -49,7 +45,6 @@ pub fn run(args: &[String]) -> i32 {
             println!("{HELP}");
             return 0;
         }
-        // For the Settings window's test: the option list and default values as JSON.
         Some("--settings-json") => {
             let info = serde_json::json!({
                 "fields": easyplots_core::settings::fields(),
@@ -87,7 +82,6 @@ pub fn run(args: &[String]) -> i32 {
 
     let result = match mode {
         "--complete" => {
-            // The text as one argument, exactly as typed (no re-quoting).
             let text = rest.first().cloned().unwrap_or_default();
             let mut src = CliSource(&mut engine, cwd.clone());
             let c = easyplots_core::complete::complete(&text, text.len(), &mut src);
@@ -112,7 +106,6 @@ pub fn run(args: &[String]) -> i32 {
             for report in &saved.fit_reports {
                 println!("{report}");
             }
-            // Hints go to stderr: stdout stays the path (and fit numbers) for scripts.
             if engine.config.launcher.advice {
                 for a in &saved.advice {
                     eprintln!("hint: {}", a.text);
@@ -142,9 +135,6 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
-/// `again PLOT`: print the stored command. `again PLOT more options`: draw it again with the
-/// options added at the end (they replace the stored ones of the same name), and save it
-/// as a new plot.
 fn again(
     engine: &mut Engine,
     rest: &[String],
@@ -168,9 +158,6 @@ fn again(
     Ok(())
 }
 
-/// `--each "PATTERN" TYPE options…`: one plot per matching file. Each file is put after
-/// the plot type, so `--each "runs/*.csv" line x=t y=temp` draws and saves
-/// `line runs/a.csv x=t y=temp`, `line runs/b.csv x=t y=temp`… and prints each path.
 fn each(
     engine: &mut Engine,
     rest: &[String],
@@ -206,14 +193,17 @@ fn each(
     Ok(())
 }
 
-/// `preset`: list presets. `preset NAME FILE [more]`: draw NAME's command with FILE.
 fn preset(
     engine: &mut Engine,
     config_path: &std::path::Path,
     rest: &[String],
     cwd: Option<&std::path::Path>,
 ) -> Result<(), easyplots_core::Error> {
-    let history = easyplots_core::history::History::load(&Config::history_path(config_path), 1);
+    let (history, warning) =
+        easyplots_core::history::History::load(&Config::history_path(config_path), 1);
+    if let Some(w) = warning {
+        eprintln!("{w}");
+    }
     let Some((name, rest)) = rest.split_first() else {
         if history.presets().is_empty() {
             println!("No presets yet. Save one from the launcher's preview with ⌘D.");
@@ -247,7 +237,6 @@ fn preset(
     Ok(())
 }
 
-/// Files and columns for `--complete`, read the way the launcher reads them.
 struct CliSource<'a>(&'a mut Engine, Option<PathBuf>);
 
 impl easyplots_core::complete::Source for CliSource<'_> {
@@ -264,17 +253,9 @@ impl easyplots_core::complete::Source for CliSource<'_> {
             table
                 .columns
                 .iter()
-                .map(|c| (c.name.clone(), kind_name(c.data.kind()).to_owned()))
+                .map(|c| (c.name.clone(), c.data.kind().name().to_owned()))
                 .collect(),
         )
-    }
-}
-
-fn kind_name(kind: ColumnKind) -> &'static str {
-    match kind {
-        ColumnKind::Number => "numbers",
-        ColumnKind::Date => "dates",
-        ColumnKind::Text => "text",
     }
 }
 
@@ -286,7 +267,7 @@ fn list_columns(
     let table = engine.columns(file, cwd)?;
     println!("{} ({} rows)", table.path.display(), table.rows);
     for (i, c) in table.columns.iter().enumerate() {
-        let kind = kind_name(c.data.kind());
+        let kind = c.data.kind().name();
         println!("  {:>2}  {:<24} {kind:<8} {}", i + 1, c.name, c.summary());
     }
     Ok(())
@@ -340,15 +321,16 @@ fn join_args(args: &[String]) -> String {
             let escaped = a.replace('\\', "\\\\");
             match escaped.split_once('=') {
                 Some((key, value)) if !key.contains(char::is_whitespace) => {
-                    if LIST_KEYS.contains(&key.trim_start_matches('-')) {
-                        let pieces: Vec<String> = top_level_pieces(value)
-                            .iter()
-                            .map(|v| format!("\"{v}\""))
-                            .collect();
-                        format!("{key}={}", pieces.join(","))
+                    let plain = key.trim_start_matches('-');
+                    let pieces = if LIST_KEYS.contains(&plain) {
+                        top_level_pieces(value)
+                    } else if MARK_KEYS.contains(&plain) {
+                        mark_pieces(value)
                     } else {
-                        format!("{key}=\"{value}\"")
-                    }
+                        vec![value]
+                    };
+                    let quoted: Vec<String> = pieces.iter().map(|v| format!("\"{v}\"")).collect();
+                    format!("{key}={}", quoted.join(","))
                 }
                 _ => format!("\"{escaped}\""),
             }
@@ -357,7 +339,6 @@ fn join_args(args: &[String]) -> String {
         .join(" ")
 }
 
-/// Split at commas outside brackets: `smooth(a, 9),b` → `smooth(a, 9)` and `b`.
 fn top_level_pieces(value: &str) -> Vec<&str> {
     let (mut depth, mut start, mut out) = (0i32, 0, Vec::new());
     for (i, c) in value.char_indices() {
@@ -375,7 +356,32 @@ fn top_level_pieces(value: &str) -> Vec<&str> {
     out
 }
 
-/// Options that take a list, one value per column (see `command.rs`).
+/// A label may hold commas too, so only a comma with a new position after it starts the
+/// next mark.
+fn mark_pieces(value: &str) -> Vec<&str> {
+    let (mut start, mut out) = (0, Vec::new());
+    for (i, _) in value.match_indices(',') {
+        let (before, after) = (&value[..i], &value[i + 1..]);
+        let end = after.find([':', ',']).unwrap_or(after.len());
+        let position = &after[..end];
+        let thousands = before.ends_with(|c: char| c.is_ascii_digit())
+            && position.len() == 3
+            && !after[end..].starts_with(':');
+        if !thousands && position.parse::<f64>().is_ok_and(f64::is_finite) {
+            out.push(&value[start..i]);
+            start = i + 1;
+        }
+    }
+    out.push(&value[start..]);
+    out
+}
+
+const MARK_KEYS: &[&str] = &[
+    "hline", "vline", "hline2", "vline2", "span", "yspan", "yspan2",
+];
+
+/// Differs from what core reads as lists: there `xerr=` is one column, and `groups=` and
+/// `highlight=` are lists too (core finds their names when quoted as one).
 const LIST_KEYS: &[&str] = &[
     "x", "y", "label", "color", "colour", "marker", "style", "dash", "err", "yerr", "xerr", "axis",
 ];
@@ -397,8 +403,28 @@ mod tests {
     }
 
     #[test]
+    fn labelled_marks_stay_apart() {
+        let joined = |arg: &str| join_args(&[arg.to_owned()]);
+        assert_eq!(
+            joined("hline=3:top line,4:mid line"),
+            r#"hline="3:top line","4:mid line""#
+        );
+        assert_eq!(joined("vline=3:top line,4"), r#"vline="3:top line","4""#);
+        assert_eq!(
+            joined("span=1:2:warm up,-3:4:cool down"),
+            r#"span="1:2:warm up","-3:4:cool down""#
+        );
+        assert_eq!(joined("hline=3:hot, dry"), r#"hline="3:hot, dry""#);
+        assert_eq!(joined("hline=3:hot,dry day"), r#"hline="3:hot,dry day""#);
+        assert_eq!(
+            joined("hline=3:limit of 1,000"),
+            r#"hline="3:limit of 1,000""#
+        );
+        assert_eq!(joined("hline=3:cold run"), r#"hline="3:cold run""#);
+    }
+
+    #[test]
     fn list_values_stay_lists() {
-        // What the shell makes of `label="Weight (%)","Impact (%)" y="T (C)",p`.
         let args: Vec<String> = ["line", "f.csv", "label=Weight (%),Impact (%)", "y=T (C),p"]
             .iter()
             .map(|s| s.to_string())
@@ -409,7 +435,6 @@ mod tests {
         );
         let args = vec!["y=smooth(a, 9),b c".to_string()];
         assert_eq!(join_args(&args), r#"y="smooth(a, 9)","b c""#);
-        // Quoted on purpose (single quotes in the shell): passed on unchanged.
         let args = vec![r#"label="Run A, warm""#.to_string()];
         assert_eq!(join_args(&args), r#"label="Run A, warm""#);
     }

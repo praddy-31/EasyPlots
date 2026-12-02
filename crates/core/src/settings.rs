@@ -1,6 +1,6 @@
 //! The Settings window's side of `config.toml`: every option with a label, a hint and the
 //! kind of control it needs (`FIELDS`), and `set`, which changes one value in the file's
-//! text while keeping the owner's comments and layout (`toml_edit`).
+//! text while keeping the user's comments and layout (`toml_edit`).
 //!
 //! A change is only written if the whole file still reads as a valid config, so the form
 //! can't leave a broken file behind.
@@ -196,7 +196,7 @@ pub fn fields() -> Vec<Field> {
             "style",
             "line_width",
             "Line width (pt)",
-            "",
+            "Default width of plot lines, in points.",
             Kind::Number {
                 min: 0.25,
                 max: 6.0,
@@ -274,7 +274,7 @@ pub fn fields() -> Vec<Field> {
             "launcher",
             "font_size",
             "Launcher font size",
-            "",
+            "Size of the text in the launcher, in points.",
             Kind::Number {
                 min: 9.0,
                 max: 32.0,
@@ -307,7 +307,7 @@ pub fn fields() -> Vec<Field> {
             "launcher",
             "history_size",
             "Commands remembered",
-            "",
+            "How many past commands the launcher keeps (history.toml).",
             Kind::Whole { min: 1, max: 5000 },
         ),
         f(
@@ -409,7 +409,6 @@ pub fn set(
                     field.label
                 )));
             }
-            // Whole numbers stay whole in the file (10, not 10.0).
             if n.fract() == 0.0 && n.abs() < 1e15 {
                 (n as i64).into()
             } else {
@@ -442,8 +441,6 @@ pub fn set(
         .ok_or_else(|| Error::new(format!("[{section}] in config.toml is not a section")))?;
     match table.get_mut(key).and_then(Item::as_value_mut) {
         Some(old) => {
-            // Keep the spacing and the comment after the old value, with the comment
-            // staying in its column.
             let mut decor = old.decor().clone();
             let bare = |v: &Value| {
                 let mut v = v.clone();
@@ -490,7 +487,6 @@ mod tests {
     /// (or be listed here with the reason it has none).
     #[test]
     fn every_config_value_is_in_the_form() {
-        // One possible value and nothing reads it yet: a control would do nothing.
         const NOT_IN_FORM: &[(&str, &str)] = &[("style", "palette")];
         let v = values(&Config::default());
         let form = fields();
@@ -560,7 +556,6 @@ mod tests {
             set(&out, "output", "size", &serde_json::json!("big")).is_err()
                 || Config::parse(&out).is_ok()
         );
-        // A key missing from the file is added to its section.
         let out = set("[general]\n", "launcher", "blur", &serde_json::json!(0)).unwrap();
         assert_eq!(Config::parse(&out).unwrap().launcher.blur, 0);
     }

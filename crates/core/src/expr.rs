@@ -119,7 +119,6 @@ fn tokenize(src: &str) -> Result<Vec<Tok>, String> {
             while i < cs.len() && (cs[i].is_ascii_digit() || cs[i] == '.') {
                 i += 1;
             }
-            // Exponent: 1e3, 2.5E-4.
             if i < cs.len()
                 && (cs[i] == 'e' || cs[i] == 'E')
                 && (cs.get(i + 1).is_some_and(char::is_ascii_digit)
@@ -224,7 +223,6 @@ impl Parser {
                         })?;
                     self.at += 1;
                     let inner = self.sum()?;
-                    // smooth(col, n): how many rows to average (5 if left out).
                     let window = if f == "smooth" && self.eat(',') {
                         match self.toks.get(self.at) {
                             Some(Tok::Num(n)) if n.fract() == 0.0 && *n >= 1.0 => {
@@ -467,7 +465,6 @@ mod tests {
             &moving_average(&[1.0, 2.0, 6.0, 4.0, 5.0], 3),
             &[1.5, 3.0, 4.0, 5.0, 4.5]
         ));
-        // Gaps are skipped in the average and stay gaps.
         assert!(same(
             &moving_average(&[1.0, f64::NAN, 3.0], 3),
             &[1.0, f64::NAN, 3.0]

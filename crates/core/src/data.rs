@@ -222,6 +222,17 @@ impl ColumnKind {
     }
 }
 
+/// The lowest and highest finite value, or `None` if there is none.
+pub fn finite_range(values: impl IntoIterator<Item = f64>) -> Option<(f64, f64)> {
+    let (lo, hi) = values
+        .into_iter()
+        .filter(|v| v.is_finite())
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
+            (a.min(v), b.max(v))
+        });
+    (lo <= hi).then_some((lo, hi))
+}
+
 impl Table {
     /// The file name without its folder, for messages and legends.
     pub fn file_name(&self) -> String {
@@ -253,7 +264,6 @@ pub struct ReadOptions {
 
 /// Read and parse a data file: CSV (or TSV, TXT), an Excel workbook or JSON.
 pub fn load(path: &Path, opts: &ReadOptions) -> Result<Table, Error> {
-    // The built-in sample files (`demo/peak_onset.csv`) never touch the disk.
     if let Some(text) = crate::demo::content(path) {
         return parse_skipping(text, path, opts.skip);
     }
@@ -376,7 +386,6 @@ pub(crate) fn from_records(
 /// isn't numbers (a header with a different count of fields than the data is kept).
 fn junk_lines(lines: &[&str]) -> usize {
     let sample = &lines[..lines.len().min(500)];
-    // The separator and field count most lines share.
     let mut best: Option<(u8, usize, usize)> = None;
     for &delim in b"\t;|," {
         let mut tally: Vec<(usize, usize)> = Vec::new();
@@ -456,7 +465,6 @@ fn detect_delimiter(lines: &[&str]) -> u8 {
             continue;
         }
         let consistent = counts.iter().filter(|&&c| c == first).count();
-        // Most lines must agree with the first (header) line.
         if consistent * 10 >= sample.len() * 9 && consistent > best.1 {
             best = (delim, consistent);
         }
@@ -539,7 +547,6 @@ pub fn parse_number(cell: &str, decimal_comma: bool) -> Option<f64> {
     if t.is_empty() {
         return None;
     }
-    // Reject things Rust accepts but people don't mean as numbers.
     if t.eq_ignore_ascii_case("infinity") || t.eq_ignore_ascii_case("nan") {
         return None;
     }
@@ -549,8 +556,6 @@ pub fn parse_number(cell: &str, decimal_comma: bool) -> Option<f64> {
     if decimal_comma && t.matches(',').count() == 1 && !t.contains('.') {
         return t.replace(',', ".").parse::<f64>().ok();
     }
-    // Thousands marks: 1,234.5 and 12,345 (or 1.234,5 and 1.234.567 in a decimal-comma
-    // file). Only strict groups of three count, so 1,23 or 12.34.5 stay text.
     let (group, decimal) = if decimal_comma {
         ('.', ',')
     } else {
@@ -568,13 +573,13 @@ pub fn parse_number(cell: &str, decimal_comma: bool) -> Option<f64> {
     let mut groups = whole.split(group);
     let first = groups.next()?;
     let rest: Vec<&str> = groups.collect();
+    // Only strict groups of three count, so 1,23 or 12.34.5 stay text. A lone 1.234 in a
+    // decimal-comma file already read as 1.234 above.
     let grouped = all_digits(first)
         && first.len() <= 3
         && !rest.is_empty()
         && rest.iter().all(|g| g.len() == 3 && all_digits(g))
         && frac.is_none_or(all_digits)
-        // 1.234 in a decimal-comma file already read as 1.234 above; with a comma after
-        // it, or two groups, the dots can only be thousands marks.
         && (!decimal_comma || frac.is_some() || rest.len() > 1);
     if !grouped {
         return None;
@@ -595,7 +600,6 @@ fn split_zone(t: &str) -> (&str, Option<i32>) {
     {
         return (rest.trim_end(), Some(0));
     }
-    // Only after a time of day: the date's own dashes must not count.
     let Some(colon) = t.find(':') else {
         return (t, None);
     };
@@ -643,8 +647,7 @@ const DATETIME_FORMATS: &[&str] = &[
 const DATE_FORMATS: &[&str] = &["%Y-%m-%d", "%Y/%m/%d", "%d.%m.%Y"];
 
 /// Parse an ISO-style date or date-time into seconds since 1970. A time with a zone at
-/// the end (`Z`, `+02:00`, `-0500`) is shown in the Mac's own time zone (owner,
-/// 2026-11-15), so files from different zones line up; a time without one counts as
+/// the end (`Z`, `+02:00`, `-0500`) is shown in the Mac's own time zone, so files from different zones line up; a time without one counts as
 /// written.
 pub fn parse_date(cell: &str) -> Option<f64> {
     parse_date_in(cell, mac_clock)
@@ -653,7 +656,6 @@ pub fn parse_date(cell: &str) -> Option<f64> {
 /// `parse_date`, turning zoned times into local ones with `local` (tests use a fixed zone).
 fn parse_date_in(cell: &str, local: impl Fn(NaiveDateTime) -> NaiveDateTime) -> Option<f64> {
     let (t, zone) = split_zone(cell.trim());
-    // Cheap guard: every accepted format starts with a digit and has a separator.
     if !t.starts_with(|c: char| c.is_ascii_digit()) || t.len() < 8 {
         return None;
     }
@@ -685,6 +687,17 @@ fn seconds(dt: NaiveDateTime) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finite_range_skips_blanks_and_infinities() {
+        assert_eq!(finite_range([]), None);
+        assert_eq!(finite_range([f64::NAN, f64::INFINITY]), None);
+        assert_eq!(
+            finite_range([3.0, f64::NAN, -1.0, f64::NEG_INFINITY, 2.0]),
+            Some((-1.0, 3.0))
+        );
+        assert_eq!(finite_range([5.0]), Some((5.0, 5.0)));
+    }
 
     #[test]
     fn column_summaries() {
@@ -724,14 +737,11 @@ mod tests {
             ["T", "storage", "loss"]
         );
         assert_eq!(t.rows, 4);
-        // A header with fewer fields than the data (trailing commas) stays the header.
         let t = parse("a,b\n1,2,\n3,4,\n5,6,\n7,8,\n", Path::new("t.csv")).unwrap();
         assert_eq!(t.columns[0].name, "a");
         assert_eq!(t.rows, 4);
-        // No header at all: nothing is left out.
         let t = parse("x\n1,2\n3,4\n5,6\n7,8\n", Path::new("t.csv")).unwrap();
         assert_eq!(t.rows, 4);
-        // Too big a skip says so.
         let e = parse_skipping("a,b\n1,2\n", Path::new("t.csv"), 5).unwrap_err();
         assert!(e.to_string().contains("skiplines="), "{e}");
     }
@@ -772,10 +782,8 @@ mod tests {
         assert_eq!(parse_number("a,123", false), None);
         assert_eq!(parse_number("1.234,5", true), Some(1234.5));
         assert_eq!(parse_number("1.234.567", true), Some(1234567.0));
-        // Ambiguous, so it stays what it was: one point two three four.
         assert_eq!(parse_number("1.234", true), Some(1.234));
         assert_eq!(parse_number("3,5", true), Some(3.5));
-        // Zoned times move to the Mac's clock: here a Mac one hour east of UTC.
         let east1 = |utc: NaiveDateTime| utc + chrono::TimeDelta::hours(1);
         let at = |day: &str, hm: &str| parse_date(&format!("2024-03-{day}T{hm}:00")).unwrap();
         for (zoned, day, local) in [
@@ -788,12 +796,10 @@ mod tests {
         ] {
             assert_eq!(parse_date_in(zoned, east1), Some(at(day, local)), "{zoned}");
         }
-        // Without a zone: as written, whatever the Mac's zone.
         assert_eq!(
             parse_date_in("2024-03-05T10:00:00", east1),
             Some(at("05", "10:00"))
         );
-        // The real Mac clock: summer time comes from the system's zone database.
         let utc10 = NaiveDate::from_ymd_opt(2024, 3, 5)
             .unwrap()
             .and_hms_opt(10, 0, 0)
@@ -802,7 +808,6 @@ mod tests {
             parse_date("2024-03-05T10:00:00Z"),
             Some(seconds(mac_clock(utc10)))
         );
-        // The fixture: four zones, one hour apart once on one clock; amounts with commas.
         let t = load(
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/formats.csv"),
             &ReadOptions::default(),
@@ -821,7 +826,6 @@ mod tests {
             "{when:?}"
         );
         assert_eq!(amount[0], 1234.5);
-        // A plain date's dashes are not a zone.
         assert!(parse_date("2024-03-05").is_some());
         assert_eq!(parse_date("2024-03-05T10:00:00+2"), None);
     }

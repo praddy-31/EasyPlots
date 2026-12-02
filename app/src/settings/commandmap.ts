@@ -1,12 +1,3 @@
-// The command map in Help: the four levels of a command (figure, panel, layer, series)
-// and the options that belong to each, drawn three ways (owner's pick, round 13: the
-// mockups in docs/mockups/command-map.html "are good"): a tree, cards side by side, and
-// a terminal-style box drawing. Colours come from the window's theme (Palette's keys),
-// the lettering is the launcher's JetBrains Mono with Nerd Font icons.
-//
-// The option lists are checked against the engine's suggestions by app/tests/settings-ui.mjs,
-// so a renamed option can't linger here.
-
 export interface Level {
   key: "l1" | "l2" | "l3" | "l4";
   icon: string;
@@ -57,17 +48,14 @@ export const LEVELS: Level[] = [
   },
 ];
 
-/** Every option the map names, for the test that checks them against the engine. */
 export const MAP_OPTIONS: string[] = LEVELS.flatMap((l) => l.groups.flatMap(([, o]) => o.split(" ")));
 
 export type Design = "cards" | "tree" | "terminal";
 export const DESIGNS: [Design, string][] = [["cards", "Cards"], ["tree", "Tree"], ["terminal", "Terminal"]];
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-/** The example with its <b> kept and everything else escaped. */
 const example = (s: string) => esc(s).replace(/&lt;b>/g, "<b>").replace(/&lt;\/b>/g, "</b>");
 
-/** An option chip: flags (no `=`) tinted, matches of the search marked. */
 function chip(o: string, words: string[]): string {
   const hit = words.length > 0 && words.some((w) => o.toLowerCase().includes(w));
   return `<code class="opt${o.includes("=") ? "" : " flag"}${hit ? " hit" : ""}">${esc(o)}</code>`;
@@ -95,7 +83,6 @@ function cards(words: string[]): string {
       ${l.groups.map(([g, o]) => `<h4>${esc(g)}</h4><div>${chips(o, words)}</div>`).join("")}</div>`).join("")}</div>`;
 }
 
-/** Box drawing, wrapped to `width` characters. */
 function terminal(words: string[], width = 72): string {
   const wrap = (text: string, w: number) => {
     const out: string[] = [];
@@ -133,7 +120,6 @@ function terminal(words: string[], width = 72): string {
   return `<pre class="map-term">${t}</pre>`;
 }
 
-/** Does the map have anything for these search words? */
 export function mapMatches(words: string[]): boolean {
   const text = LEVELS.map((l) => [l.name, l.what, ...l.groups.flat()].join(" ")).join(" ").toLowerCase();
   return words.every((w) => text.includes(w)) || words.some((w) => MAP_OPTIONS.some((o) => o.toLowerCase().includes(w)));
@@ -157,15 +143,14 @@ export function commandMap(words: string[]): HTMLElement {
   let design = remembered();
   const draw = () => {
     const body = design === "tree" ? tree(words) : design === "terminal" ? terminal(words) : cards(words);
-    box.innerHTML = `<div class="map-switch" role="tablist">${DESIGNS.map(([d, name]) =>
-      `<button type="button" data-design="${d}" class="${d === design ? "on" : ""}">${name}</button>`).join("")}</div>${body}`;
+    box.innerHTML = `<div class="map-switch segmented" role="group" aria-label="Map design">${DESIGNS.map(([d, name]) =>
+      `<button type="button" data-design="${d}" aria-pressed="${d === design}" class="${d === design ? "on" : ""}">${name}</button>`).join("")}</div>${body}`;
     for (const b of box.querySelectorAll<HTMLButtonElement>(".map-switch button")) {
       b.onclick = () => {
         design = b.dataset.design as Design;
         try {
           localStorage.setItem(STORE, design);
         } catch {
-          // Not remembered; still switches.
         }
         draw();
       };

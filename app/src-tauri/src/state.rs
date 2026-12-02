@@ -1,6 +1,3 @@
-//! What the app keeps between launcher openings: the engine (config + CSV cache), the file
-//! index, the command history, and any warnings to show in the launcher.
-
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
@@ -20,17 +17,14 @@ pub struct AppState {
 
 pub struct Inner {
     pub config_path: PathBuf,
-    /// When `config.toml` was last read, to notice hand edits.
     pub config_modified: Option<SystemTime>,
     pub engine: Engine,
     pub history: History,
     pub files: Vec<FileEntry>,
     pub files_scanned: Option<Instant>,
     pub scanning: bool,
-    /// Problems to show at the bottom of the launcher (bad config, hotkey taken…).
     pub warnings: Vec<String>,
     pub hotkey: Option<String>,
-    /// The plot being previewed, so ⌘S / Save As… / ⌘C don't draw it again.
     pub preview: Option<Rendered>,
     /// Where the last plot was saved (may be outside the output folder, via Save As…).
     pub last_saved: Option<PathBuf>,
@@ -48,10 +42,11 @@ impl AppState {
             warnings.push(e.message);
         }
         let (config, modified) = read_config(&config_path, &mut warnings);
-        let history = History::load(
+        let (history, history_warning) = History::load(
             &Config::history_path(&config_path),
             config.launcher.history_size,
         );
+        warnings.extend(history_warning);
         AppState {
             inner: Mutex::new(Inner {
                 config_path,

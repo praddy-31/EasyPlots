@@ -1,5 +1,3 @@
-//! Round 12: the owner's reports from testing rounds 7–11 (2026-11-15), each kept as a
-//! test so it can't come back. Uses the fixtures in tests/fixtures.
 use easyplots_core::{Config, Engine};
 
 fn engine() -> Engine {
@@ -32,7 +30,6 @@ fn copied_numbers_have_plain_names_and_a_fit_column() {
         .unwrap();
     let lines: Vec<&str> = t.lines().collect();
     assert_eq!(lines[0], "series\tx\ty\tfit");
-    // One row per point, no curve rows, no maths markup, no float noise.
     assert_eq!(lines.len(), 1 + 5, "{t}");
     assert!(!t.contains('$') && !t.contains("99999"), "{t}");
     let cells: Vec<&str> = lines[1].split('\t').collect();
@@ -42,14 +39,11 @@ fn copied_numbers_have_plain_names_and_a_fit_column() {
 
 #[test]
 fn stat_averages_files_only_when_there_is_something_to_average() {
-    // One file, one row per t: nothing to average.
     assert!(refused("line run_a.csv x=t y=temp stat=mean").contains("one value"));
-    // Two different measurements aren't averaged together.
     assert!(
         refused("line run_a.csv x=t y=temp stat=mean + simple.csv x=time y=pressure stat=mean")
             .contains("same y column")
     );
-    // Two files at each t: drawn, the axis names them, a hint about 2-value error bars.
     let r = engine()
         .render("line run_*.csv x=t y=temp stat=mean err=iqr", None)
         .unwrap();
@@ -70,7 +64,6 @@ fn summary_describes_the_measurements_under_bars() {
         "N of the raw values, not of the 3 bars"
     );
     assert!(refused("heatmap surface.csv x=x y=y z=z summary").contains("heatmap"));
-    // The old name is just an unknown word now (owner, round 14).
     assert!(refused("line run_a.csv x=t y=temp stats").contains("stats"));
 }
 

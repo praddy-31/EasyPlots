@@ -54,7 +54,11 @@ pub struct Resolved {
     pub modified: Option<SystemTime>,
 }
 
-/// Built-in themes: colours copied from Palette's bundled themes (Omarchy's, MIT).
+/// Built-in themes: colours copied from Palette's bundled themes (Omarchy's, MIT). The
+/// foreground of Rosé Pine Dawn, Gruvbox Dark, Tokyo Night and Everforest is a little
+/// stronger than the original (same hue, OKLCH lightness moved by 0.03–0.07) so text reads
+/// at 9 : 1 on the background, as the UI kit asks. A theme taken
+/// from Palette's own file keeps Palette's colours as they are.
 const BUILTIN: &[(&str, &str, [&str; 14])] = &[
     (
         "catppuccin-mocha",
@@ -68,7 +72,7 @@ const BUILTIN: &[(&str, &str, [&str; 14])] = &[
         "rose-pine-dawn",
         "light",
         [
-            "#faf4ed", "#575279", "#56949f", "#dfdad9", "#cecacd", "#9893a5", "#6e6a86", "#b4637a",
+            "#faf4ed", "#443e64", "#56949f", "#dfdad9", "#cecacd", "#9893a5", "#6e6a86", "#b4637a",
             "#cf8057", "#ea9d34", "#286983", "#d7827e", "#56949f", "#907aa9",
         ],
     ),
@@ -76,7 +80,7 @@ const BUILTIN: &[(&str, &str, [&str; 14])] = &[
         "gruvbox-dark",
         "dark",
         [
-            "#282828", "#d4be98", "#7daea3", "#504945", "#665c54", "#7c6f64", "#bdae93", "#ea6962",
+            "#282828", "#dfc9a3", "#7daea3", "#504945", "#665c54", "#7c6f64", "#bdae93", "#ea6962",
             "#e1875c", "#d8a657", "#a9b665", "#89b482", "#7daea3", "#d3869b",
         ],
     ),
@@ -84,7 +88,7 @@ const BUILTIN: &[(&str, &str, [&str; 14])] = &[
         "tokyo-night",
         "dark",
         [
-            "#1a1b26", "#a9b1d6", "#7aa2f7", "#292e42", "#414868", "#565f89", "#b4bee6", "#f7768e",
+            "#1a1b26", "#b4bce1", "#7aa2f7", "#292e42", "#414868", "#565f89", "#b4bee6", "#f7768e",
             "#eb927b", "#e0af68", "#9ece6a", "#449dab", "#7aa2f7", "#ad8ee6",
         ],
     ),
@@ -92,7 +96,7 @@ const BUILTIN: &[(&str, &str, [&str; 14])] = &[
         "everforest",
         "dark",
         [
-            "#2d353b", "#d3c6aa", "#7fbbb3", "#3d484d", "#475258", "#4f585e", "#9da9a0", "#e67e80",
+            "#2d353b", "#e8dbbe", "#7fbbb3", "#3d484d", "#475258", "#4f585e", "#9da9a0", "#e67e80",
             "#e09d7f", "#dbbc7f", "#a7c080", "#83c092", "#7fbbb3", "#d699b6",
         ],
     ),
@@ -159,7 +163,6 @@ pub fn from_palette_json(text: &str) -> Option<UiTheme> {
             ((*k).to_owned(), v)
         })
         .collect();
-    // A file with none of the colours isn't a Palette file.
     (found > 0).then(|| UiTheme {
         name: obj
             .get("theme")
@@ -319,7 +322,6 @@ mod tests {
                 blur: 0
             })
         );
-        // 95 % see-through goes through as it is (only a warning in Settings).
         let clear = with(r#"{"kind":"clear","opacity":0.05,"blur":50}"#).unwrap();
         assert_eq!((clear.opacity, clear.blur), (0.05, 0));
         let blurred = with(r#"{"kind":"blurred","opacity":0.7,"blur":80}"#).unwrap();
@@ -340,6 +342,32 @@ mod tests {
         }
     }
 
+    /// WCAG contrast of two `#rrggbb` colours.
+    fn contrast(a: &str, b: &str) -> f64 {
+        let lum = |hex: &str| {
+            let ch = |i: usize| {
+                let c = f64::from(u8::from_str_radix(&hex[i..i + 2], 16).unwrap()) / 255.0;
+                if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * ch(1) + 0.7152 * ch(3) + 0.0722 * ch(5)
+        };
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn builtin_text_reads_at_nine_to_one() {
+        for name in builtin_names() {
+            let c = builtin(name).unwrap().colors;
+            let r = contrast(&c["foreground"], &c["background"]);
+            assert!(r >= 9.0, "{name}: foreground {r:.2} : 1");
+        }
+    }
+
     #[test]
     fn reads_palette_file_and_ignores_bad_values() {
         let json = r##"{"palette":1,"theme":"nord","mode":"dark","background":"#2E3440",
@@ -347,7 +375,6 @@ mod tests {
         let t = from_palette_json(json).unwrap();
         assert_eq!(t.name, "nord");
         assert_eq!(t.colors["background"], "#2e3440");
-        // Not a plain colour: replaced by the built-in value.
         assert_eq!(t.colors["accent"], "#89b4fa");
         assert!(from_palette_json("{}").is_none());
         assert!(from_palette_json("not json").is_none());

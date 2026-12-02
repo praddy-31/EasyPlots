@@ -198,8 +198,8 @@ fn software() -> String {
 /// contour is drawn. Names are plain text (no maths markup), numbers have at most 6
 /// significant figures, a date x is written as a date and a category x as its name; a
 /// box or violin gives one row per group with y the median and err_lo/err_hi the
-/// quartiles. Fitted curves themselves aren't listed (owner, 2026-11-15: 200 rows named
-/// by the whole equation).
+/// quartiles. Fitted curves themselves aren't listed (their rows would each be named by the
+/// whole equation).
 pub fn table_text(fig: &crate::figure::Figure) -> String {
     use crate::figure::AxisKind;
     use crate::render::mathtext::plain;
@@ -377,7 +377,6 @@ mod tests {
         let decoder = png::Decoder::new(std::io::Cursor::new(&bytes));
         let reader = decoder.read_info().unwrap();
         let info = reader.info();
-        // 1 inch × 0.5 inch at 144 dpi.
         assert_eq!((info.width, info.height), (144, 72));
         assert!(
             info.utf8_text

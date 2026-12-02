@@ -46,7 +46,6 @@ const CASES: &[(&str, &str)] = &[
         "small_figure",
         "scatter tabs.csv x=temp y=pressure --size=8x6cm",
     ),
-    // M3: log axes, legend outside, themes, fonts, maths, row filters.
     (
         "log_log",
         r#"line scaling.csv x=n y=quick,slow logx logy markers xlabel="Problem size $n$" ylabel="Time (s)""#,
@@ -76,40 +75,31 @@ const CASES: &[(&str, &str)] = &[
         r#"scatter run_a.csv x=t y=temp where="t < 12" + run_a.csv x=t y=temp where="t >= 12 and temp > 27" marker=s"#,
     ),
     ("hist", "hist samples.csv y=height"),
-    // Owner's requests (round 3): a colour per column, smoothing, an error band,
-    // reference lines and a shaded region.
     (
         "colour_lists",
         r#"line simple.csv x=time y=temp,"smooth(temp,9)" color=gray,red style=solid,dashed label=raw,smoothed"#,
     ),
     ("files_matching", "line run_*.csv x=t y=temp"),
-    // Round 3: summary plots (one bar per file; groups of a column) and stats in the legend.
     (
         "summary_bars",
         r#"bar run_*.csv y=temp stat=mean title="one bar per file, mean ± sd" ; bar samples.csv x=site y=height,response stat=mean err=ci95 axis=left,right title="groups, 95% CI" ; scatter samples.csv x=dose y=response summary title=stats --size=10x3.4in"#,
     ),
-    // Round 3: your own fit formula with its 95% band and a residuals strip.
     (
         "fit_formula",
         r#"scatter decay.csv x=t y=counts fit="a*exp(-x/b)+c" fitband residuals title="fit=\"a*exp(-x/b)+c\" fitband residuals""#,
     ),
-    // Round 3: a y axis per column, a converted right axis, lines on the second axes.
     (
         "second_axes",
         r#"line simple.csv x=time y=temp,pressure axis=left,right hline2=101.2:"limit" title="axis=left,right" ; line simple.csv x=time y=temp ylabel="T (°C)" y2="y*1.8+32" y2label="T (°F)" hline2=80:"80 °F" title="y2=" --size=8x3.6in"#,
     ),
-    // Round 5: numbers read off curves (a heating scan): peaks, onsets, area, slope, integral.
     (
         "curve_readings",
         r#"line heating.csv x=T y=storage,loss axis=left,right peaks onset title="peaks onset" ; line heating.csv x=T y=damping peaks area=80:130 title="peaks area=80:130" ; line heating.csv x=T y=storage smooth=5 slope + heating.csv x=T y=loss integral axis=right title="slope, integral" --size=8x7.5in --layout=2x2"#,
     ),
-    // Round 6a: numbers on points and bars, corner notes, placed equations, correlation,
-    // one-axis grids, twin axes coloured like their curves, `+` without a file.
     (
         "labels_and_notes",
         r#"line trial.csv x=dose y=growth err=growth_sd markers ylabel="growth (%)" + y=yield err=yield_sd axis=right y2label="yield (%)" xlabel="dose (%)" title="+ y=yield axis=right" ; scatter trial.csv x=growth y=yield err=yield_sd fit=linear fitlabel=tr corr=spearman grid=y note="made-up data"@bl title="fitlabel=tr corr=spearman" ; bar text_categories.csv x=month y=north values=%.0f grid=y title="values=%.0f" --size=10x3.4in --theme=light"#,
     ),
-    // Owner's picks (half 1): messy files, workbooks and JSON.
     (
         "cleanup_messy",
         r#"line messy.csv skiplines=3 x=t y=temp title="as read" ; line messy.csv skiplines=3 x=t y=temp clip=0:100 dropna title="clip=0:100 dropna""#,
@@ -156,7 +146,6 @@ const CASES: &[(&str, &str)] = &[
         "inset_log_double",
         "scatter scaling.csv x=n y=quick,slow logx logy inset=10:100 --size=acs-double",
     ),
-    // Owner's request: the values of a histogram on x, and own tick steps.
     (
         "hist_x_steps",
         "hist samples.csv x=height xlim=155:185:5 ylim=::2",
@@ -222,13 +211,10 @@ const CASES: &[(&str, &str)] = &[
         "polar",
         r#"polar pattern.csv x=angle y=gain,reference title="Antenna""#,
     ),
-    // Round 6b: grouped data (like the owner's figures 5, 8, 9b and 11).
     (
         "strip_mean",
         r#"strip garden.csv x=bed y=depth mean hline=0 ylabel="Depth (cm)" title="Depth by bed" --theme=light"#,
     ),
-    // Round 7b: a median with quartile bars and its numbers, alpha= as written, a median
-    // line on a strip, the equation named from label=.
     (
         "median_bars",
         r#"bar garden.csv x=bed y=yield stat=median values=%.0f+- title="stat=median values=%.0f+-" ; bar garden.csv x=bed y=yield stat=mean values=%.0f+- title="stat=mean values=%.0f+-" --size=8x3.4in --theme=light"#,
@@ -269,7 +255,6 @@ const CASES: &[(&str, &str)] = &[
         "bar_by_summary",
         "bar garden.csv x=bed y=yield stat=mean by=soil values=%.0f",
     ),
-    // Round 7: baselines, crossings, scaling, fit checks.
     (
         "baseline_subtracted",
         "line spectrum.csv x=shift y=counts baseline=poly2,0:20,85:100 peaks=2",
@@ -295,7 +280,6 @@ const CASES: &[(&str, &str)] = &[
         "resid_overlay",
         "scatter trial.csv x=dose y=yield fit=linear + resid y=yield fit=linear axis=right",
     ),
-    // Round 8a: colour by a number, residuals as a histogram, crossing labels.
     (
         "scatter_colour",
         r#"scatter garden.csv x=width y=yield c=mass zlabel="Mass (kg)""#,
@@ -308,7 +292,6 @@ const CASES: &[(&str, &str)] = &[
         "cross_labels",
         "line run_a.csv x=t y=temp + run_b.csv x=t y=temp cross=curves crosslabel=xy",
     ),
-    // Round 8b: a broken axis, panel sizes, one legend for the figure, wide legends.
     (
         "broken_axis",
         "bar outlier.csv x=sample y=value ybreak=20:460 values",
@@ -325,7 +308,6 @@ const CASES: &[(&str, &str)] = &[
         "shared_legend_right",
         r#"line run_a.csv x=t y=temp label="Run A" + run_b.csv x=t y=temp label="Run B" ; scatter run_a.csv x=t y=temp label="Run A" + run_b.csv x=t y=temp label="Run B" --legend=right --size=7x2.6in"#,
     ),
-    // Round 10: a folder in place of a file gives one panel per file.
     ("folder_grid", "line runs/ x=t y=temp --size=7x2.6in"),
     (
         "legend_narrow_panel",
@@ -340,8 +322,6 @@ fn root() -> PathBuf {
 fn engine() -> Engine {
     let mut config = Config::default();
     config.general.data_dir = root().join("tests/fixtures").display().to_string();
-    // The stored pictures are in the journal look (the app's default is `light` since
-    // 2026-11-12); cases that want another theme say so with --theme=.
     config.style.theme = "paper".into();
     Engine::new(config)
 }
@@ -417,7 +397,6 @@ fn preview_then_save_or_save_as() {
     engine.config.output.dir = out.join("plots").display().to_string();
     engine.config.output.name = "{file}".into();
 
-    // Rendering alone writes nothing.
     let rendered = engine
         .render("line simple.csv x=time y=temp", None)
         .unwrap();
@@ -426,14 +405,12 @@ fn preview_then_save_or_save_as() {
     let saved = engine.save(&rendered).unwrap();
     assert_eq!(saved.path, out.join("plots/simple.png"));
 
-    // The same drawing in another format (launcher ⌘2), and the config's format.
     let saved = engine.save_in(&rendered, Some(Format::Pdf)).unwrap();
     assert_eq!(saved.path, out.join("plots/simple.pdf"));
     engine.config.output.format = "svg".into();
     let saved = engine.save(&rendered).unwrap();
     assert_eq!(saved.path, out.join("plots/simple.svg"));
 
-    // Save As: any folder, format from the extension, replaces an existing file.
     let chosen = out.join("elsewhere.pdf");
     std::fs::write(&chosen, b"old").unwrap();
     let saved = engine.save_as(&rendered, &chosen).unwrap();
@@ -556,26 +533,22 @@ fn errors_point_at_the_problem() {
             "simple.csv",
             "2 values in color=",
         ),
-        // A tick step needs plain numbers on that axis.
         (
             "line dates.csv xlim=::2",
             "xlim=::2",
             "only works when the x axis",
         ),
         ("line simple.csv ylim=0:40:0", "ylim=0:40:0", "above zero"),
-        // Round 13: errorbar is gone (scatter … err= draws the same).
         (
             "errorbar samples.csv x=dose y=response err=sd",
             "errorbar",
             "plot type",
         ),
-        // err= only where error bars are drawn.
         (
             "hist samples.csv x=response err=sd",
             "sd",
             "isn't used by hist",
         ),
-        // Round 5: reading numbers off curves.
         (
             "bar heating.csv x=T y=storage peaks",
             "peaks",
@@ -654,7 +627,6 @@ fn speed_50k_point_line() {
     );
 }
 
-/// ⌘D keeps the look only; the style then draws another file in that look (owner's request).
 #[test]
 fn styles_keep_the_look_for_other_data() {
     let mut engine = engine();
@@ -680,14 +652,11 @@ fn styles_keep_the_look_for_other_data() {
     ] {
         assert!(text.contains(wanted), "{wanted} missing in\n{text}");
     }
-    // Never the data: no file, columns or title.
     for unwanted in ["simple", "temp", "Run 3"] {
         assert!(!text.contains(unwanted), "{unwanted} in\n{text}");
     }
-    // Same name again is refused; a name with a space too.
     assert!(engine.save_style(&drawn, "mine").is_err());
     assert!(engine.save_style(&drawn, "two words").is_err());
-    // Another file in that look: its two lines come out black and red, dashed second.
     let other = engine
         .render(
             "line run_a.csv x=t y=temp + run_b.csv x=t y=temp --style=mine",
@@ -695,7 +664,6 @@ fn styles_keep_the_look_for_other_data() {
         )
         .unwrap();
     assert!(other.svg.contains("stroke=\"#000000\"") && other.svg.contains("stroke-dasharray"));
-    // A command with nothing about the look has no style to keep.
     let plain = engine
         .render("line simple.csv x=time y=temp", None)
         .unwrap();
@@ -706,7 +674,6 @@ fn styles_keep_the_look_for_other_data() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The saved-plots browser lists EasyPlots' own plots, newest first, with thumbnails.
 #[test]
 fn recent_plots_and_thumbnails() {
     let mut engine = engine();
@@ -725,7 +692,6 @@ fn recent_plots_and_thumbnails() {
     let names: Vec<&str> = list.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["second.svg", "first.png"]);
     assert!(list[1].command.starts_with("line simple.csv"));
-    // Pasted data saved in the plots folder itself: the plots are still listed.
     assert_eq!(easyplots_core::recall::recent(&out, &out, 10).len(), 2);
     for path in [&a.path, &b.path] {
         let png = easyplots_core::recall::thumbnail(path, 240).expect("a thumbnail");
@@ -734,7 +700,6 @@ fn recent_plots_and_thumbnails() {
     let _ = std::fs::remove_dir_all(&out);
 }
 
-/// `run_*.csv` with one y column: lists go one entry per file.
 #[test]
 fn lists_go_per_file_for_patterns() {
     let mut engine = engine();
@@ -748,7 +713,6 @@ fn lists_go_per_file_for_patterns() {
     );
 }
 
-/// Second axes need what they refer to.
 #[test]
 fn second_axis_errors() {
     let mut engine = engine();
@@ -775,7 +739,6 @@ fn second_axis_errors() {
     }
 }
 
-/// Summary plots: what works and what's pointed out.
 #[test]
 fn summaries() {
     let mut engine = engine();
@@ -788,8 +751,6 @@ fn summaries() {
             panic!("{ok}: {}", e.message);
         }
     }
-    // A median's bars run from the lower to the upper quartile (the box plot's box: 53.7
-    // to 60.4 round 55.8 for the shade bed); a mean's are ± sd unless err= says otherwise.
     let mut other = self::engine();
     let mut svg = |c: &str| other.render(c, None).unwrap().svg;
     let median = svg("bar garden.csv x=bed y=yield stat=median values=%.1f+-");
@@ -804,7 +765,6 @@ fn summaries() {
     assert!(svg("bar garden.csv x=bed y=yield stat=median err=sd values=%.0f+-").contains(" ± "));
     assert!(svg("bar garden.csv x=bed y=yield stat=mean err=iqr").contains("yield (mean, Q1–Q3)"));
     assert!(svg("bar garden.csv x=bed y=yield stat=mean values=%.0f+-").contains("55 ± 8"));
-    // alpha= is the fill's real opacity: no built-in quarter.
     let solid = svg("box garden.csv x=bed y=yield alpha=1");
     assert!(!solid.contains("fill-opacity=\"0.25\""));
     assert!(svg("box garden.csv x=bed y=yield").contains("fill-opacity=\"0.25\""));
@@ -829,7 +789,6 @@ fn summaries() {
     }
 }
 
-/// Fit options point out what they need.
 #[test]
 fn fit_option_errors() {
     let mut engine = engine();
@@ -879,8 +838,7 @@ fn curve_readings_for_the_terminal() {
     assert!(text.contains("loss: area from T = 80 to 120 = "), "{text}");
 }
 
-/// Grouped data (round 6b): numbers checked by hand (Python) on `garden.csv`, and the
-/// errors that point at the mistake.
+/// Grouped data: numbers checked by hand on `garden.csv`.
 #[test]
 fn grouped_data() {
     let mut engine = engine();
@@ -893,7 +851,6 @@ fn grouped_data() {
         text.contains("Full sun: mean = -4 ± 76 (sd, N = 7)"),
         "{text}"
     );
-    // The groups of one by= layer count together for corr; each group's own goes along.
     let r = engine
         .render(
             "scatter garden.csv x=width y=yield by=bed corr=spearman",
@@ -904,7 +861,6 @@ fn grouped_data() {
     assert!(text.contains("r_s = 0.4957 (N = 24) (all)"), "{text}");
     assert!(text.contains("Full sun: r_s = 0.1970 (N = 7)"), "{text}");
     assert!(r.svg.contains("(all)"), "the plot says it's for all groups");
-    // groups= keeps and orders; a quoted list works too.
     for cmd in [
         r#"box garden.csv x=bed y=width groups="Full sun","Shade""#,
         r#"box garden.csv x=bed y=width groups="full sun,shade""#,
@@ -914,7 +870,6 @@ fn grouped_data() {
         assert!(hot.is_some() && cold.is_some() && hot < cold, "{cmd}");
         assert!(!svg.contains(">Part sun<"), "{cmd}: Part sun was left out");
     }
-    // Lists follow the groups.
     let svg = engine
         .render(
             r#"scatter garden.csv x=width y=yield by=bed label="Cold","Middle","Hot" color=blue,gray,orange"#,
@@ -926,7 +881,6 @@ fn grouped_data() {
         svg.contains(">Middle<") && svg.contains("#7f7f7f"),
         "labels and colours per group"
     );
-    // stat=mean with by=: one bar series per group.
     let svg = engine
         .render(
             "bar garden.csv x=bed y=yield stat=mean by=soil values=%.0f",

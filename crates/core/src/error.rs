@@ -1,6 +1,3 @@
-//! One error type for everything the owner might see, with an optional pointer into the
-//! command text so the launcher and terminal can underline the problem.
-
 use std::fmt;
 use std::ops::Range;
 

@@ -128,7 +128,7 @@ Releases carry it as `easyplots-cli-macos-arm64.tar.gz`.
   answers (`npm --prefix app run test:ui`). `app/tests/e2e-linux.sh`: runs the real app in a
   virtual Linux screen, presses the hotkey and plots, for testing without a Mac.
   `app/tests/check-macos.sh`: type-checks and lints the macOS-only Rust from Linux.
-- `settings/`: tabs of options drawn from the list the Rust side sends (text, numbers with
+- `settings/`: pages in a sidebar (⌘1–7, searchable with ⌘F) with cards of options drawn from the list the Rust side sends (text, numbers with
   sliders, switches, menus, folder pickers, a "press the new hotkey" recorder) and the
   presets. Each change is sent at once; errors appear under the option. It takes the
   launcher's colours (`current_theme`, Palette's theme or a built-in one) and follows a

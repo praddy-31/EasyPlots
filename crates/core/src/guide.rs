@@ -1,5 +1,5 @@
 //! The "Try it" guide: short lessons shown in Settings, each a sample file, a command
-//! and the picture it gives (round 8c). The commands use the built-in sample data
+//! and the picture it gives. The commands use the built-in sample data
 //! (`demo.rs`), and `tests/guide.rs` draws every one in `cargo test`, so a lesson that
 //! stops working fails the build instead of going stale.
 

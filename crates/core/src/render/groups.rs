@@ -1,14 +1,5 @@
-//! Drawing grouped data: strips (every value as a dot, spread as a beeswarm or at
-//! random), the mean lines across them, boxes in their own colours (`highlight=`), and
-//! the sideways view for `horizontal`.
-//!
-//! **Horizontal plots** keep their data upright (groups along x, values up y) and are
-//! drawn through a mirror across the diagonal: SVG's `matrix(0 1 1 0 0 0)` swaps every
-//! x and y, so a vertical bar comes out horizontal, with its error bar, and boxes and
-//! violins the same, without a second drawing routine for each. Only what must not be
-//! mirrored is drawn after the turn: text, and markers (a triangle would point sideways).
-//! The axes are those of a second panel, [`Sideways::axes`]: numbers along the bottom,
-//! group names down the side, the first group at the top.
+//! Grouped data. A horizontal panel keeps its data upright and draws it through [`MIRROR`];
+//! text and markers come after the turn (a mirrored triangle would point sideways).
 
 use std::fmt::Write;
 
@@ -128,17 +119,10 @@ pub(super) fn draw_level_labels(
     }
 }
 
-/// More dots than this in one group: a random spread instead of the beeswarm (whose
-/// placing takes time growing with the square of the count).
 const SWARM_LIMIT: usize = 1500;
 
-/// Where each of a strip's dots goes, in data units: its own value, and its group's
-/// position moved sideways so dots don't cover each other (a beeswarm), or at random with
-/// a fixed seed (`jitter`). Dots never leave their group's slot (`spread`); if a group is
-/// too crowded for that, they overlap at its edges.
 fn spread_points(panel: &Panel, s: &Series, sx: &Scale, sy: &Scale, size: f64) -> Vec<(f64, f64)> {
     let mut out: Vec<(f64, f64)> = s.x.iter().copied().zip(s.y.iter().copied()).collect();
-    // The groups: points sharing an x position.
     let mut xs: Vec<f64> = s.x.iter().copied().filter(|x| x.is_finite()).collect();
     xs.sort_by(f64::total_cmp);
     xs.dedup();
@@ -146,7 +130,6 @@ fn spread_points(panel: &Panel, s: &Series, sx: &Scale, sy: &Scale, size: f64) -
         let idx: Vec<usize> = (0..s.x.len())
             .filter(|&i| s.x[i] == x && s.y[i].is_finite())
             .collect();
-        // Points per data unit across the group (and so how far `spread` reaches).
         let per_unit = sx.map(x + 1.0) - sx.map(x);
         if !per_unit.is_finite() || per_unit == 0.0 {
             continue;
@@ -159,12 +142,10 @@ fn spread_points(panel: &Panel, s: &Series, sx: &Scale, sy: &Scale, size: f64) -
             }
             continue;
         }
-        // Beeswarm: from the lowest value up, each dot goes as near the middle as it can
-        // without touching one already placed.
         let d = size * 1.08;
         let mut order: Vec<(usize, f64)> = idx.iter().map(|&i| (i, sy.map(s.y[i]))).collect();
         order.sort_by(|a, b| a.1.total_cmp(&b.1));
-        let mut placed: Vec<(f64, f64)> = Vec::new(); // (sideways offset, value), in points
+        let mut placed: Vec<(f64, f64)> = Vec::new();
         for (i, v) in order {
             let near: Vec<(f64, f64)> = placed
                 .iter()
@@ -187,7 +168,6 @@ fn spread_points(panel: &Panel, s: &Series, sx: &Scale, sy: &Scale, size: f64) -
                 .copied()
                 .find(|u| u.abs() <= reach && free(*u))
                 .unwrap_or_else(|| candidates[0].clamp(-reach, reach));
-            // Not quite free: the least crowded spot inside the slot.
             let u = if free(u) || near.is_empty() {
                 u
             } else {
@@ -210,12 +190,9 @@ fn spread_points(panel: &Panel, s: &Series, sx: &Scale, sy: &Scale, size: f64) -
     out
 }
 
-/// A small fixed-seed random number source (xorshift), so `jitter` looks the same on
-/// every redraw and in every format.
 struct Rng(u64);
 
 impl Rng {
-    /// A number from 0 up to (not including) 1.
     fn next(&mut self) -> f64 {
         let mut x = self.0;
         x ^= x << 13;
@@ -282,22 +259,23 @@ pub(super) fn draw_strips(
     }
 }
 
-/// A horizontal panel taken apart for drawing: `axes` is what the page shows (numbers
-/// along x, group names down y, the first at the top), `data` the upright panel drawn
+/// Swaps every x and y: a mirror across the page's diagonal.
+pub(super) const MIRROR: &str = "matrix(0 1 1 0 0 0)";
+
+/// A horizontal panel taken apart for drawing: `page_axes` is what the page shows (numbers
+/// along x, group names down y, the first at the top), `upright_data` the panel drawn
 /// through the mirror (its reference lines moved to match).
 pub(super) struct Sideways {
-    pub axes: Panel,
-    pub data: Panel,
-    /// The axes' ranges: values along x, group positions down y.
+    pub page_axes: Panel,
+    pub upright_data: Panel,
+    /// The page axes' ranges: values along x, group positions down y.
     pub x: (f64, f64),
     pub y: (f64, f64),
 }
 
 pub(super) fn sideways(p: &Panel) -> Sideways {
     let groups = p.categories.len() as f64;
-    // Group k sits at height (groups - 1 - k) on the page, so the first is at the top.
     let flip = |v: f64| groups - 1.0 - v;
-    // Still marked horizontal: its strips are drawn after the turn, not through it.
     let mut data = p.clone();
     data.ylim = p.xlim;
     data.ystep = p.xstep;
@@ -328,7 +306,6 @@ pub(super) fn sideways(p: &Panel) -> Sideways {
     axes.cat_notes = p.cat_notes.iter().rev().cloned().collect();
     axes.marks.clear();
     axes.values = false;
-    // For the legend: the series as seen on the page.
     axes.series = p
         .series
         .iter()
@@ -348,13 +325,18 @@ pub(super) fn sideways(p: &Panel) -> Sideways {
             ..s.clone()
         })
         .collect();
-    Sideways { axes, data, x, y }
+    Sideways {
+        page_axes: axes,
+        upright_data: data,
+        x,
+        y,
+    }
 }
 
 /// The upright scales of a sideways plot: group positions down the page (`cat`) and
 /// values across it (`val`), matching the axes' scales `sx` (values) and `sy` (groups).
 pub(super) fn upright_scales(side: &Sideways, sx: &Scale, sy: &Scale) -> (Scale, Scale) {
-    let groups = side.data.categories.len() as f64;
+    let groups = side.upright_data.categories.len() as f64;
     let cat = Scale::linear(groups - 1.0 - sy.lo, groups - 1.0 - sy.hi, sy.start, sy.end);
     (cat, *sx)
 }

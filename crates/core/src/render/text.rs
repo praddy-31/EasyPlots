@@ -1,12 +1,3 @@
-//! The bundled plot fonts, and text measurement for layout (how wide a label is, how tall
-//! the letters are), so margins fit the labels exactly.
-//!
-//! Three families: STIX Two Text (journal look, the `paper` default), Latin Modern (the
-//! classic LaTeX look) and Source Sans 3 (clean sans-serif, the screen themes' default).
-//! A character a font lacks (Latin Modern has no Greek, say) is drawn from STIX Two Text,
-//! and maths symbols none of them have (≈, ∝, ∞…) from a small cut of STIX Two Math;
-//! measurement follows the same chain.
-
 use std::sync::OnceLock;
 
 use ttf_parser::Face;
@@ -28,7 +19,6 @@ const LATIN_MODERN: [&[u8]; 3] = [
     include_bytes!("../../../../assets/fonts/lmroman10-italic.otf"),
     include_bytes!("../../../../assets/fonts/lmroman10-bold.otf"),
 ];
-/// Greek, arrows and maths operators only (see `assets/fonts/make_static.py`).
 const MATH: &[u8] = include_bytes!("../../../../assets/fonts/STIXTwoMath-Symbols.otf");
 const MATH_FAMILY: &str = "STIX Two Math";
 const SOURCE_SANS: [&[u8]; 3] = [
@@ -113,7 +103,6 @@ struct Metrics {
     units: f64,
 }
 
-/// Faces by font and style (regular, italic), parsed once.
 fn metrics(font: Font, italic: bool) -> &'static Metrics {
     static M: OnceLock<Vec<Metrics>> = OnceLock::new();
     let all = M.get_or_init(|| {
@@ -189,7 +178,6 @@ mod tests {
 
     #[test]
     fn missing_glyphs_use_stix_widths() {
-        // Latin Modern has no Greek; the width comes from STIX instead of a guess.
         let lm = width(Font::LatinModern, "α", 10.0);
         let stix = width(Font::Stix, "α", 10.0);
         assert!((lm - stix).abs() < 1e-9);

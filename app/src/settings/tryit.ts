@@ -1,9 +1,3 @@
-// The "Try it" tab: short lessons, each a sample file, a command and the picture it
-// gives. The lessons and the sample data are built into the app (core's guide.rs and
-// demo.rs); "Open in launcher" puts the command in the launcher ready to run. The
-// pictures are drawn by the engine when the tab opens, one after another, so the first
-// ones appear at once.
-
 import { invoke } from "@tauri-apps/api/core";
 
 interface Lesson {
@@ -13,7 +7,6 @@ interface Lesson {
   command: string;
 }
 
-/** Pictures drawn (or being drawn) this session, by command. */
 const pictures = new Map<string, Promise<string>>();
 
 function picture(command: string): Promise<string> {
@@ -50,7 +43,7 @@ async function fill(box: HTMLElement) {
       box.append(h);
     }
     const card = document.createElement("div");
-    card.className = "lesson";
+    card.className = "lesson card";
     const title = document.createElement("h3");
     title.textContent = l.title;
     const text = document.createElement("p");
@@ -61,11 +54,12 @@ async function fill(box: HTMLElement) {
     code.textContent = l.command;
     const open = document.createElement("button");
     open.type = "button";
+    open.className = "btn sm";
     open.textContent = "Open in launcher";
     open.onclick = () => void invoke("try_lesson", { command: l.command });
     row.append(code, open);
     const picture = document.createElement("div");
-    picture.className = "lesson-picture";
+    picture.className = "lesson-picture skeleton";
     card.append(title, text, row, picture);
     box.append(card);
     holders.push([l, picture]);
@@ -73,10 +67,11 @@ async function fill(box: HTMLElement) {
   await drawPictures(holders);
 }
 
-/** Draw the pictures one by one; a redraw of the tab reuses the ones already drawn. */
 async function drawPictures(holders: [Lesson, HTMLElement][]) {
   for (const [l, holder] of holders) {
     const svg = await picture(l.command);
-    if (svg && holder.isConnected) holder.innerHTML = svg;
+    if (!holder.isConnected) continue;
+    holder.classList.remove("skeleton");
+    if (svg) holder.innerHTML = svg;
   }
 }

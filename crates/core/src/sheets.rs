@@ -110,7 +110,6 @@ pub fn load_json(text: &str, path: &Path) -> Result<Table, Error> {
 
 fn records(value: &Value) -> Option<Vec<Vec<String>>> {
     match value {
-        // [{"t": 1, "temp": 20}, …]: one row per object; columns in order of first use.
         Value::Array(rows) if rows.iter().all(Value::is_object) && !rows.is_empty() => {
             let mut names: Vec<String> = Vec::new();
             for row in rows {
@@ -132,7 +131,6 @@ fn records(value: &Value) -> Option<Vec<Vec<String>>> {
             }
             Some(out)
         }
-        // [[…], …]: rows as they are.
         Value::Array(rows) if rows.iter().all(Value::is_array) && !rows.is_empty() => Some(
             rows.iter()
                 .map(|r| {
@@ -143,7 +141,6 @@ fn records(value: &Value) -> Option<Vec<Vec<String>>> {
                 .collect(),
         ),
         Value::Object(map) if !map.is_empty() => {
-            // {"t": [1, 2], "temp": [20, 21]}: one column per key.
             if map.values().all(|v| {
                 v.as_array()
                     .is_some_and(|a| a.iter().all(|c| !c.is_array() && !c.is_object()))
@@ -167,7 +164,6 @@ fn records(value: &Value) -> Option<Vec<Vec<String>>> {
                 }
                 return Some(out);
             }
-            // {"data": […]}: the one value that holds rows.
             let inner: Vec<&Value> = map
                 .values()
                 .filter(|v| v.is_array() || v.is_object())

@@ -1,5 +1,4 @@
-//! The plot advisor: short hints under the preview when a known pitfall shows up (round
-//! 11). Hints only look at the figure as built and drawn; they never change it. Where an
+//! The plot advisor: short hints under the preview when a known pitfall shows up. Hints only look at the figure as built and drawn; they never change it. Where an
 //! option fixes the pitfall and can be added cleanly, the hint carries the whole new
 //! command (`fix`), which ⇥ in the preview puts in the box and draws.
 //!
@@ -48,18 +47,17 @@ pub fn advise(
     colours: usize,
 ) -> Vec<Advice> {
     let mut out = Vec::new();
-    // Residual strips belong to the panel above; folders can turn one written panel into
-    // many. A fix is offered only where added words land on the right panel: the last
-    // one, when the figure's panels are the written ones.
+    // Residual strips belong to the panel above.
     let own: Vec<usize> = (0..fig.panels.len())
         .filter(|&i| !fig.panels[i].residual_of_prev)
         .collect();
     let written = own.len() == spec.panels.len();
+    let fix_target = fix_target_panel(own.len(), spec);
     let several = own.len() > 1;
     for (n, &i) in own.iter().enumerate() {
         let panel = &fig.panels[i];
-        let last = written && n + 1 == own.len();
-        let fix = |more: &str| last.then(|| command::with_more(command, more));
+        let fixable = fix_target == Some(n);
+        let fix = |more: &str| fixable.then(|| command::with_more(command, more));
         let at = |text: String| {
             if several {
                 format!("panel {}: {text}", n + 1)
@@ -68,7 +66,6 @@ pub fn advise(
             }
         };
 
-        // 1. The legend on top of data.
         if drawn.legend_covers.get(i).copied().unwrap_or(0) >= COVERED
             && panel.legend != LegendPos::Out
         {
@@ -78,9 +75,8 @@ pub fn advise(
             });
         }
 
-        // 2. Ranges far apart on one axis.
         if let Some(a) = flat_curve(panel) {
-            let fix = if last {
+            let fix = if fixable {
                 split_fix(command, spec, panel)
             } else {
                 None
@@ -94,7 +90,6 @@ pub fn advise(
             });
         }
 
-        // 3. Many decades on a linear axis.
         if !panel.logy
             && panel.ylim == (None, None)
             && panel.ybreak.is_none()
@@ -116,7 +111,6 @@ pub fn advise(
             });
         }
 
-        // 4. Bars that don't start at zero: their lengths no longer compare.
         let bars = panel
             .series
             .iter()
@@ -136,8 +130,6 @@ pub fn advise(
                 fix: None,
             });
         }
-        // ... or whose tops (with their error bars) are cut off by the top of ylim=
-        // (owner: ylim=0:6 hid the full bars without a word).
         if bars
             && !panel.horizontal
             && let (lo, Some(hi)) = panel.ylim
@@ -156,8 +148,6 @@ pub fn advise(
             });
         }
 
-        // 5. More curves than colours, and some of them drawn exactly alike (a marker
-        // or dash of their own still tells them apart).
         let curves: Vec<&Series> = panel.series.iter().filter(|s| !s.is_fit).collect();
         let lines = curves
             .iter()
@@ -178,22 +168,15 @@ pub fn advise(
             });
         }
 
-        // 6. cross=LEVEL that no curve reaches (often after norm=, which rescales the
-        // curves but not the level).
         if let Some(sp) = written.then(|| &spec.panels[n])
             && let Some(Spanned {
                 value: Cross::Levels(levels),
                 ..
             }) = &sp.cross
-            && let Some((lo, hi)) = finite_range(
-                &curves
-                    .iter()
-                    .flat_map(|s| s.y.iter().copied())
-                    .collect::<Vec<_>>(),
-            )
+            && let Some((lo, hi)) =
+                crate::data::finite_range(curves.iter().flat_map(|s| s.y.iter().copied()))
             && levels.iter().all(|&l| l < lo || l > hi)
         {
-            // The middle of the curves, to two significant figures (0.513 → 0.51).
             let m = (lo + hi) / 2.0;
             let step = 10f64.powf(m.abs().max(f64::MIN_POSITIVE).log10().floor() - 1.0);
             let mid = crate::data::short((m / step).round() * step);
@@ -212,8 +195,6 @@ pub fn advise(
             });
         }
 
-        // 7. Error bars too short to see beside their axis (owner, round 13:
-        // `x=width xerr=mass`, mass ~2 against width 200–850, looked like no bars).
         for s in &curves {
             for (errs, values, which, opt) in
                 [(&s.xerr, &s.x, "x", "xerr="), (&s.yerr, &s.y, "y", "err=")]
@@ -229,7 +210,7 @@ pub fn advise(
                     .copied()
                     .filter(|e| e.is_finite())
                     .fold(0.0, f64::max);
-                if let Some((lo, hi)) = finite_range(values)
+                if let Some((lo, hi)) = crate::data::finite_range(values.iter().copied())
                     && hi > lo
                     && biggest > 0.0
                     && biggest < TINY * (hi - lo)
@@ -249,7 +230,6 @@ pub fn advise(
             }
         }
 
-        // 8. What the panel builder noticed.
         for h in &panel.hints {
             out.push(Advice {
                 text: at(h.clone()),
@@ -258,6 +238,16 @@ pub fn advise(
         }
     }
     out
+}
+
+/// The only panel words added at the command's end land on: the last one, as long as the
+/// figure's panels are the written ones (a folder turns one written panel into many).
+fn fix_target_panel(panels: usize, spec: &PlotSpec) -> Option<usize> {
+    if panels == spec.panels.len() {
+        panels.checked_sub(1)
+    } else {
+        None
+    }
 }
 
 /// The top of the highest bar, error bar included.
@@ -295,16 +285,6 @@ fn plain_left(panel: &Panel) -> impl Iterator<Item = &Series> {
     })
 }
 
-fn finite_range(v: &[f64]) -> Option<(f64, f64)> {
-    let (lo, hi) = v
-        .iter()
-        .filter(|v| v.is_finite())
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| {
-            (a.min(v), b.max(v))
-        });
-    (lo <= hi).then_some((lo, hi))
-}
-
 /// The curve that looks flat beside the rest on the left axis (its own range under 2 %
 /// of the axis's), when the panel doesn't already use a right axis.
 fn flat_curve(panel: &Panel) -> Option<&Series> {
@@ -312,7 +292,7 @@ fn flat_curve(panel: &Panel) -> Option<&Series> {
         return None;
     }
     let curves: Vec<(&Series, (f64, f64))> = plain_left(panel)
-        .filter_map(|s| finite_range(&s.y).map(|r| (s, r)))
+        .filter_map(|s| crate::data::finite_range(s.y.iter().copied()).map(|r| (s, r)))
         .collect();
     if curves.len() < 2 {
         return None;
@@ -326,7 +306,6 @@ fn flat_curve(panel: &Panel) -> Option<&Series> {
     if whole <= 0.0 {
         return None;
     }
-    // A curve that is flat on its own (a constant) isn't helped by its own axis.
     let (s, r) = curves
         .iter()
         .filter(|(_, r)| r.1 > r.0)
@@ -358,7 +337,6 @@ fn split_fix(command: &str, spec: &PlotSpec, panel: &Panel) -> Option<String> {
             && l.err.is_empty() =>
         {
             let (first, second) = (&l.y[0], &l.y[1]);
-            // Only a plain `a,b` list: nothing but the comma between the names.
             let between = command.get(first.span.end..second.span.start)?;
             if between.trim() != "," {
                 return None;
@@ -439,9 +417,7 @@ mod tests {
         assert!(a[0].text.starts_with("pressure looks flat"), "{a:?}");
         let fix = a[0].fix.clone().unwrap();
         assert_eq!(fix, "line simple.csv x=time y=temp + y=pressure axis=right");
-        // The fixed command draws and has nothing more to say.
         assert_eq!(hints(&mut e, &fix), vec![]);
-        // Two files: axis=right on the last one.
         let a = hints(
             &mut e,
             "line simple.csv x=time y=temp + simple.csv y=pressure",
@@ -450,7 +426,6 @@ mod tests {
             a[0].fix.as_deref(),
             Some("line simple.csv x=time y=temp + simple.csv y=pressure axis=right")
         );
-        // Three curves: a hint, but no edit that surely fixes it.
         let a = hints(
             &mut e,
             "line simple.csv x=time y=temp,pressure + y=temp label=again",
@@ -470,7 +445,6 @@ mod tests {
                 && a.fix.as_deref() == Some("line scaling.csv x=n y=slow logy")),
             "{a:?}"
         );
-        // Already logarithmic: quiet.
         let a = hints(&mut e, "line scaling.csv x=n y=slow logy logx");
         assert!(a.iter().all(|a| !a.text.contains("decades")), "{a:?}");
     }
@@ -494,7 +468,6 @@ mod tests {
     fn a_covered_legend_and_too_many_curves() {
         let dir = std::env::temp_dir().join(format!("easyplots-advice-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        // Points everywhere: no corner is free for the legend.
         let mut csv = String::from("x,y,g\n");
         for i in 0..40 {
             for j in 0..40 {
@@ -502,7 +475,6 @@ mod tests {
             }
         }
         std::fs::write(dir.join("filled.csv"), csv).unwrap();
-        // Ten groups of a line each.
         let mut csv = String::from("x,y,g\n");
         for g in 0..10 {
             for i in 0..5 {
@@ -525,9 +497,6 @@ mod tests {
                 .starts_with("10 curves but 8 colours, so some look alike")),
             "{a:?}"
         );
-        // Two panels: the lone legend goes above panel 1 by default, so nothing is
-        // covered. With --legend=off it stays inside: the hint names the panel, and
-        // offers no edit (words added at the end would land on panel 2).
         assert!(
             hints(
                 &mut e,

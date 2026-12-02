@@ -1,6 +1,3 @@
-//! Fitted curves and numbers read off curves: fits and their residuals, slope, integral,
-//! peaks, onsets, crossings, and correlation.
-
 use super::*;
 
 /// `peaks`, `dips`, `onset` and `area=`: read numbers off each data curve (not fits),
@@ -65,8 +62,6 @@ pub(super) fn read_curves(
             (*span).clone(),
         ));
     }
-    // `peaks=storage`: only the curves named (as in the legend); a name that isn't there is
-    // refused with the names that are.
     let names: Vec<String> = curves.iter().map(|&i| plain(&series[i].label)).collect();
     for asked in [&spec.read_on.peaks, &spec.read_on.dips, &spec.read_on.onset] {
         for n in asked.iter() {
@@ -142,13 +137,8 @@ pub(super) fn read_curves(
             let reach = (found.steepest.0 - found.x).abs().max(f64::MIN_POSITIVE);
             let (b0, b1) = (found.base_range.0.min(found.x), found.x + 0.3 * reach);
             let (t0, t1) = (found.x - 0.3 * reach, found.steepest.0 + 0.6 * reach);
-            // Kept within the curve's own height, so a steep tangent doesn't run off the plot.
-            let (ylo, yhi) =
-                s.y.iter()
-                    .filter(|v| v.is_finite())
-                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| {
-                        (a.min(v), b.max(v))
-                    });
+            let (ylo, yhi) = crate::data::finite_range(s.y.iter().copied())
+                .unwrap_or((f64::INFINITY, f64::NEG_INFINITY));
             for (a, b, line) in [(b0, b1, found.baseline), (t0, t1, found.tangent)] {
                 let (a, b) = within(line, (a, b), (ylo, yhi));
                 marks.push(Mark::Line {
@@ -207,23 +197,16 @@ pub(super) fn read_curves(
                     &found,
                     false,
                 );
-                if found.is_empty() {
-                    let (lo, hi) =
-                        s.y.iter()
-                            .filter(|v| v.is_finite())
-                            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| {
-                                (a.min(v), b.max(v))
-                            });
-                    if lo <= hi
-                        && (level < lo || level > hi)
-                        && let Some(last) = reports.last_mut()
-                    {
-                        last.push_str(&format!(
-                            " (the curve runs from {} to {})",
-                            short(lo),
-                            short(hi)
-                        ));
-                    }
+                if found.is_empty()
+                    && let Some((lo, hi)) = crate::data::finite_range(s.y.iter().copied())
+                    && (level < lo || level > hi)
+                    && let Some(last) = reports.last_mut()
+                {
+                    last.push_str(&format!(
+                        " (the curve runs from {} to {})",
+                        short(lo),
+                        short(hi)
+                    ));
                 }
                 for (x, y) in found.into_iter().take(MAX_CROSSINGS) {
                     marks.push(Mark::Point {
@@ -237,7 +220,6 @@ pub(super) fn read_curves(
             }
         }
     }
-    // cross: every pair of curves on the same y axis, ringed in the text colour.
     if let Some(Spanned {
         value: Cross::Curves,
         span,
@@ -341,8 +323,6 @@ pub(super) struct Fits {
 
 /// Fitted curves for layers with `fit=`.
 pub(super) fn fits(spec: &PanelSpec, series: &[Series], info: &[Pending]) -> Result<Fits, Error> {
-    // Curves named after their series when several are drawn (residual plots don't
-    // draw their fit, so they don't count).
     let data = series
         .iter()
         .filter(|s| !s.kind.is_residual())
@@ -441,7 +421,6 @@ pub(super) fn fits(spec: &PanelSpec, series: &[Series], info: &[Pending]) -> Res
             s.marker
         };
         r.alpha = s.alpha;
-        // resid and qq plots show their residuals themselves, not in a strip.
         if !s.kind.is_residual() {
             residuals.push(r);
         }
@@ -467,8 +446,7 @@ pub(super) fn fits(spec: &PanelSpec, series: &[Series], info: &[Pending]) -> Res
             .collect();
         let ys = xs.iter().map(|x| f.eval(*x)).collect();
         let band: Option<Vec<f64>> = opts.band.then(|| xs.iter().map(|x| f.band(*x)).collect());
-        // The equation's names: the columns, or with fitnames=labels the axis labels
-        // without their units (owner, 2026-11-15; label= names the legend entry only).
+        // label= names the legend entry only, not the equation.
         let column_x = layer.x.as_ref().map_or("x", |x| x.value.as_str());
         let labels = spec.fit_names == FitNames::Labels;
         let (yname, xname) = if labels {
@@ -592,7 +570,6 @@ pub(super) fn ranks(v: &[f64]) -> Vec<f64> {
     out
 }
 
-/// An axis label without its units: `yield (%)` → `yield`, `Energy [J]` → `Energy`.
 fn no_units(label: &str) -> &str {
     let t = label.trim();
     match t.rfind(['(', '[']) {

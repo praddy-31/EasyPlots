@@ -1,6 +1,3 @@
-//! Output file names: the `{file}_{type}_{date}-{time}` template, `--out=NAME`, safe
-//! characters, and never overwriting an existing plot.
-
 use std::fs::{File, OpenOptions};
 use std::path::{Component, Path, PathBuf};
 

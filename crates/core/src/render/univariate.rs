@@ -1,5 +1,3 @@
-//! Drawing one variable's spread: histograms, boxes and violins (strips are in `groups`).
-
 use super::*;
 
 /// A histogram: touching bars between the bin edges. Several unstacked histograms are
@@ -26,7 +24,6 @@ pub(super) fn draw_hist(
         let _ = write!(d, "M{} {}H{}V{}H{}Z", n(x0), n(y0), n(x1), n(y1), n(x0));
     }
     let alpha = if overlap { fill_alpha(s, 0.5) } else { s.alpha };
-    // A thin line in the background colour keeps neighbouring bars apart.
     let _ = write!(
         out,
         "\n<path d=\"{d}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"0.4\"{}/>",
@@ -115,7 +112,6 @@ pub(super) fn draw_boxes(
     let _ = write!(
         out,
         "\n<path d=\"{medians}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{}\"/>",
-        // On a (nearly) solid box a median in the box's own colour would vanish.
         if fill_alpha(s, 0.25) > 0.6 {
             style.background.hex()
         } else {
@@ -200,7 +196,6 @@ pub(super) fn draw_violins(
         n(fill_alpha(s, 0.3)),
         n(w)
     );
-    // On a (nearly) solid violin the inner bar and its dot swap colours to stay visible.
     let solid = fill_alpha(s, 0.3) > 0.6;
     let _ = write!(
         out,

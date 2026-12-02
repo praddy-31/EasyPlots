@@ -1,11 +1,3 @@
-//! Drawing a `Figure` as SVG text. Everything is measured in points, so the same SVG
-//! becomes a crisp PDF or a PNG at any DPI (see `export`).
-//!
-//! The figure is split into a grid of cells, one per panel. Each panel is first measured
-//! (tick labels, axis labels, legend) to find the room it needs around its plot area; plot
-//! areas in the same row and column are then lined up, and each panel is drawn back to
-//! front: grid, data (clipped to the plot area), frame, ticks, labels, title and legend.
-
 mod groups;
 pub mod mathtext;
 pub mod text;
@@ -34,13 +26,13 @@ use marks::*;
 use multivariate::*;
 use univariate::*;
 
-/// Render the figure. `desc` (normally the command) is stored inside the SVG. The font name
-/// is quoted: unquoted, "Source Sans 3" is not a valid CSS family name.
 /// The left y axis's range as it would be drawn (for checks before drawing).
 pub(crate) fn left_y_range(panel: &Panel) -> (f64, f64) {
     y_range(panel, false)
 }
 
+/// Render the figure. `desc` (normally the command) is stored inside the SVG. The font name
+/// is quoted: unquoted, "Source Sans 3" is not a valid CSS family name.
 pub fn render(fig: &Figure, style: &Style, desc: &str) -> String {
     render_noting(fig, style, desc).0
 }
@@ -77,7 +69,6 @@ pub fn render_noting(fig: &Figure, style: &Style, desc: &str) -> (String, Drawn)
         style.background.hex()
     );
 
-    // A title over all panels takes a band at the top.
     let mut top = 0.0;
     if let Some(t) = &fig.suptitle {
         let size = style.title_font_size * 1.1;
@@ -94,8 +85,6 @@ pub fn render_noting(fig: &Figure, style: &Style, desc: &str) -> (String, Drawn)
     }
     let (rows, cols) = fig.grid;
     let count = fig.panels.len();
-    // One legend for the whole figure takes a strip at the bottom, the top or the right;
-    // the panels share the rest (`area`).
     let mut area = Rect::new(0.0, top, w, h - top);
     let shared_legend = fig
         .shared_legend
@@ -109,7 +98,6 @@ pub fn render_noting(fig: &Figure, style: &Style, desc: &str) -> (String, Drawn)
             }
             SharedLegend::Top => {
                 let mut band = Rect::new(0.0, area.y, w, l.room);
-                // The legend of one panel only: centred over that panel's column.
                 let from: Vec<usize> = (0..count)
                     .filter(|i| fig.shared_from.get(*i).copied().unwrap_or(false))
                     .collect();
@@ -128,13 +116,10 @@ pub fn render_noting(fig: &Figure, style: &Style, desc: &str) -> (String, Drawn)
                 area.w -= l.room;
                 Rect::new(area.right(), area.y, l.room, area.h)
             }
-            // Never reaches the drawing: the figure builder turns it into "none".
             SharedLegend::Panels => Rect::new(0.0, 0.0, 0.0, 0.0),
         };
         draw_figure_legend(&mut out, l, band, w, style);
     }
-    // Row heights and column widths: the same, or in proportion to the weights
-    // (residual strips, `--heights=`, `--widths=`).
     let weight = |r: usize| fig.row_weights.get(r).copied().unwrap_or(1.0);
     let total: f64 = (0..rows).map(weight).sum();
     let cweight = |c: usize| fig.col_weights.get(c).copied().unwrap_or(1.0);
@@ -148,7 +133,6 @@ pub fn render_noting(fig: &Figure, style: &Style, desc: &str) -> (String, Drawn)
         Rect::new(area.x + x0, area.y + y0, cw, ch)
     };
 
-    // Shared axes: one range for all panels, labels only on the outer edge.
     let shared_x = (fig.sharex && count > 1).then(|| {
         let all: Vec<(f64, f64)> = fig.panels.iter().map(x_range).collect();
         union(&all)
@@ -157,15 +141,13 @@ pub fn render_noting(fig: &Figure, style: &Style, desc: &str) -> (String, Drawn)
         let all: Vec<(f64, f64)> = fig.panels.iter().map(|p| y_range(p, false)).collect();
         union(&all)
     });
-    // A residuals strip shares its panel's x axis; the panel's x labels go below the strip.
     let strip_below = |i: usize| fig.panels.get(i + 1).is_some_and(|q| q.residual_of_prev);
-    // Horizontal panels are drawn from their sideways view (see `groups`).
     let sides: Vec<Option<groups::Sideways>> = fig
         .panels
         .iter()
         .map(|p| p.horizontal.then(|| groups::sideways(p)))
         .collect();
-    let shown = |i: usize| sides[i].as_ref().map_or(&fig.panels[i], |s| &s.axes);
+    let shown = |i: usize| sides[i].as_ref().map_or(&fig.panels[i], |s| &s.page_axes);
     let layouts: Vec<Layout> = (0..count)
         .map(|i| {
             if let Some(side) = &sides[i] {
@@ -176,7 +158,7 @@ pub fn render_noting(fig: &Figure, style: &Style, desc: &str) -> (String, Drawn)
                     hide_y: false,
                     letter_room: fig.letters,
                 };
-                return measure(&side.axes, cell(i), style, &opts);
+                return measure(&side.page_axes, cell(i), style, &opts);
             }
             let p = &fig.panels[i];
             let pair_x = if p.residual_of_prev {
@@ -197,8 +179,6 @@ pub fn render_noting(fig: &Figure, style: &Style, desc: &str) -> (String, Drawn)
         })
         .collect();
 
-    // Line up the plot areas: the same left and right edges in each column, the same top
-    // and bottom in each row.
     let mut plots: Vec<Rect> = layouts.iter().map(|l| l.plot).collect();
     if count > 1 {
         for c in 0..cols {
@@ -236,7 +216,6 @@ pub fn render_noting(fig: &Figure, style: &Style, desc: &str) -> (String, Drawn)
     }
     let mut lettered = 0;
     for (i, panel) in fig.panels.iter().enumerate() {
-        // Residual strips belong to the panel above: no letter of their own.
         let letter = (fig.letters && !panel.residual_of_prev).then(|| {
             lettered += 1;
             format!("({})", (b'a' + ((lettered - 1) % 26) as u8) as char)
@@ -298,8 +277,8 @@ impl Rect {
     }
 }
 
-/// Maps data values to positions on the page. On a log axis `lo` and `hi` are powers of
-/// ten (log10 of the axis ends) and values at or below zero map to NaN (not drawn).
+/// Maps data values to positions on the page. `lo` and `hi` are in axis units (log10 of
+/// the axis ends on a log axis).
 #[derive(Clone, Copy)]
 struct Scale {
     lo: f64,
@@ -307,12 +286,18 @@ struct Scale {
     start: f64,
     end: f64,
     log: bool,
-    /// A broken axis (`ybreak=`): values from `.0` to `.1` are squeezed into `.2` points
-    /// on the page (signed like `end - start`); the rest shares what is left evenly.
-    brk: Option<(f64, f64, f64)>,
+    brk: Option<Break>,
 }
 
-/// The height of a broken axis's gap on the page, in points.
+/// The values `ybreak=` leaves out, squeezed into a small gap on the page.
+#[derive(Clone, Copy)]
+struct Break {
+    from: f64,
+    to: f64,
+    /// In points, signed like the scale's `end - start`.
+    gap: f64,
+}
+
 const BREAK_GAP: f64 = 7.0;
 
 impl Scale {
@@ -326,10 +311,13 @@ impl Scale {
             brk: None,
         }
     }
-    /// The same scale with the range `a`–`b` squeezed into a small gap.
     fn broken(self, a: f64, b: f64) -> Scale {
         Scale {
-            brk: Some((a, b, BREAK_GAP * (self.end - self.start).signum())),
+            brk: Some(Break {
+                from: a,
+                to: b,
+                gap: BREAK_GAP * (self.end - self.start).signum(),
+            }),
             ..self
         }
     }
@@ -342,26 +330,23 @@ impl Scale {
             f64::NAN
         }
     }
-    /// Like `map`, for a value already in axis units (log10 on a log axis).
+    /// Like `map`, for a value already in axis units.
     fn map_axis(&self, a: f64) -> f64 {
-        let Some((b0, b1, gap)) = self.brk else {
+        let Some(Break { from, to, gap }) = self.brk else {
             return self.start + (a - self.lo) / (self.hi - self.lo) * (self.end - self.start);
         };
-        // Points per unit outside the gap, the same on both sides of it.
-        let k = (self.end - self.start - gap) / ((self.hi - self.lo) - (b1 - b0));
-        if a <= b0 {
+        let k = (self.end - self.start - gap) / ((self.hi - self.lo) - (to - from));
+        if a <= from {
             self.start + (a - self.lo) * k
-        } else if a >= b1 {
-            self.start + (b0 - self.lo) * k + gap + (a - b1) * k
+        } else if a >= to {
+            self.start + (from - self.lo) * k + gap + (a - to) * k
         } else {
-            self.start + (b0 - self.lo) * k + gap * (a - b0) / (b1 - b0)
+            self.start + (from - self.lo) * k + gap * (a - from) / (to - from)
         }
     }
     fn map(&self, v: f64) -> f64 {
         self.map_axis(self.axis(v))
     }
-    /// Like `map`, but values a log axis can't show go to its low end (for bar bottoms and
-    /// error bars that reach below zero).
     fn map_or_floor(&self, v: f64) -> f64 {
         let p = self.map(v);
         if p.is_nan() && self.log && v.is_finite() {
@@ -375,7 +360,6 @@ impl Scale {
         let eps = (self.hi - self.lo).abs() * 1e-9;
         a >= self.lo - eps && a <= self.hi + eps
     }
-    /// Where bars start: zero, or the bottom of a log axis (which has no zero).
     fn baseline(&self) -> f64 {
         if self.log {
             self.start
@@ -386,22 +370,16 @@ impl Scale {
 }
 
 const TICK_GAP: f64 = 3.5;
-/// Space between the plot and a legend placed outside it.
 const LEGEND_OUT_GAP: f64 = 10.0;
 
-/// What a panel takes from the others when axes are shared.
 struct Shared {
     x: Option<(f64, f64)>,
     y: Option<(f64, f64)>,
-    /// Leave out the x tick labels and label (a panel below shows them).
     hide_x: bool,
-    /// Leave out the y tick labels and label (the panel on the left shows them).
     hide_y: bool,
-    /// Keep room above the plot for the panel letter.
     letter_room: bool,
 }
 
-/// A measured panel: its axis ranges, ticks and plot area.
 struct Layout {
     x: (f64, f64),
     y: (f64, f64),
@@ -421,7 +399,6 @@ fn measure(panel: &Panel, cell: Rect, style: &Style, shared: &Shared) -> Layout 
     let (xlo, xhi) = shared.x.unwrap_or_else(|| x_range(panel));
     let (ylo, yhi) = shared.y.unwrap_or_else(|| y_range(panel, false));
     let y2 = panel.has_right_axis().then(|| y_range(panel, true));
-    // Outward ticks push their labels further out.
     let out_tick = if style.ticks_inward {
         0.0
     } else {
@@ -440,11 +417,9 @@ fn measure(panel: &Panel, cell: Rect, style: &Style, shared: &Shared) -> Layout 
             .fold(0.0, f64::max)
     };
 
-    // First guess at the plot area, to choose tick counts; then measure and fit.
     let guess_h = cell.h * 0.75;
     let target = (guess_h / 40.0) as usize;
     let yt = y_ticks(panel, ylo, yhi, target);
-    // Notes under group names (`stats`): as wide as they are, below the x names.
     let note_w = panel
         .cat_notes
         .iter()
@@ -470,8 +445,6 @@ fn measure(panel: &Panel, cell: Rect, style: &Style, shared: &Shared) -> Layout 
     } else {
         0.0
     };
-    // The final plot height (and so tick count) isn't known yet: room for the widest
-    // labels any nearby count gives (2.5 is wider than 2).
     let mapped_room = panel.y2conv.as_ref().map_or(0.0, |axis| {
         (target.saturating_sub(3).max(2)..=target + 3)
             .filter_map(|t| mapped_ticks(axis, panel.logy, (ylo, yhi), t))
@@ -553,8 +526,6 @@ fn measure(panel: &Panel, cell: Rect, style: &Style, shared: &Shared) -> Layout 
     if yt.offset.is_some() {
         top += tfs * 1.2;
     }
-    // The y ticks are chosen again for the final height; if their labels come out wider
-    // than the first guess's, move the plot's left edge to make room.
     let mut left = left;
     if !shared.hide_y {
         let last = y_ticks(panel, ylo, yhi, ((bottom - top).max(10.0) / 40.0) as usize);
@@ -605,7 +576,6 @@ fn draw_panel(
         draw_polar(out, panel, cell, plot, style, id, letter, layout.legend_out);
         return 0;
     }
-    // Final ticks for the real size.
     let yt = y_ticks(panel, ylo, yhi, (plot.h / 40.0) as usize);
     let y2t = layout.y2.map(|(lo, hi)| {
         make_ticks(
@@ -683,17 +653,15 @@ fn draw_panel(
     match side {
         None => draw_data(out, panel, &sx, &sy, sy2.as_ref(), plot, style),
         Some(side) => {
-            // Upright data through a mirror across the diagonal (x and y swap).
             let (cat, val) = groups::upright_scales(side, &sx, &sy);
             let mirrored = Rect::new(plot.y, plot.x, plot.h, plot.w);
-            out.push_str("\n<g transform=\"matrix(0 1 1 0 0 0)\">");
-            draw_data(out, &side.data, &cat, &val, None, mirrored, style);
+            let _ = write!(out, "\n<g transform=\"{}\">", groups::MIRROR);
+            draw_data(out, &side.upright_data, &cat, &val, None, mirrored, style);
             out.push_str("\n</g>");
-            groups::draw_strips(out, &side.data, &cat, &val, style, true);
+            groups::draw_strips(out, &side.upright_data, &cat, &val, style, true);
         }
     }
     out.push_str("\n</g>");
-    // A broken axis: the squeezed range is blanked out across the plot.
     if let Some((a, b)) = ybreak {
         let (y0, y1) = (sy.map(b), sy.map(a));
         let _ = write!(
@@ -713,10 +681,10 @@ fn draw_panel(
         None => groups::draw_level_labels(out, panel, &sx, &sy, style, false),
         Some(side) => {
             let (cat, val) = groups::upright_scales(side, &sx, &sy);
-            if side.data.values {
-                groups::draw_values_sideways(out, &side.data, &cat, &val, plot, style);
+            if side.upright_data.values {
+                groups::draw_values_sideways(out, &side.upright_data, &cat, &val, plot, style);
             }
-            groups::draw_level_labels(out, &side.data, &cat, &val, style, true);
+            groups::draw_level_labels(out, &side.upright_data, &cat, &val, style, true);
         }
     }
     if panel.has_colorbar() {
@@ -726,8 +694,6 @@ fn draw_panel(
     draw_shape_labels(out, panel, &sx, &sy, plot, style);
     draw_notes(out, panel, &sx, &sy, sy2.as_ref(), plot, style);
 
-    // Frame: a full box (paper) or only the left and bottom axes (screen themes), plus the
-    // right axis line when there is a second y axis.
     if style.full_frame {
         let _ = write!(
             out,
@@ -754,7 +720,6 @@ fn draw_panel(
             n(style.axis_width)
         );
     }
-    // Ticks point into the plot (paper) or out of it; minor ticks on log axes always.
     let dir = if style.ticks_inward { 1.0 } else { -1.0 };
     let mut major = String::new();
     let mut minor = String::new();
@@ -776,7 +741,6 @@ fn draw_panel(
         for v in vals.iter().filter(|v| sx.contains(**v)) {
             let x = sx.map(*v);
             let _ = write!(d, "M{} {}v{}", n(x), n(plot.bottom()), n(-len * dir));
-            // The top side mirrors the bottom, unless it has its own axis.
             if style.full_frame && panel.x2.is_none() {
                 let _ = write!(d, "M{} {}v{}", n(x), n(plot.y), n(len * dir));
             }
@@ -789,7 +753,6 @@ fn draw_panel(
         for v in vals.iter().filter(|v| sy.contains(**v)) {
             let y = sy.map(*v);
             let _ = write!(d, "M{} {}h{}", n(plot.x), n(y), n(len * dir));
-            // The right side mirrors the left, unless it has its own axis.
             if style.full_frame && sy2.is_none() && panel.y2conv.is_none() {
                 let _ = write!(d, "M{} {}h{}", n(plot.right()), n(y), n(-len * dir));
             }
@@ -825,7 +788,6 @@ fn draw_panel(
             );
         }
     }
-    // A broken axis: the axis line is cut at the gap, with a slanted stroke at each end.
     if let Some((a, b)) = ybreak {
         let (top, bottom) = (sy.map(b), sy.map(a));
         let sides: &[f64] = if style.full_frame {
@@ -864,7 +826,6 @@ fn draw_panel(
         draw_right_mapped_axis(out, axis, &sy, (ylo, yhi), plot, style, label_gap, dir);
     }
 
-    // Tick labels.
     let cap = text::cap_height(font, tfs);
     let category_x = panel.xaxis == AxisKind::Category && panel.ycategories.is_empty();
     if !layout.hide_x {
@@ -899,8 +860,6 @@ fn draw_panel(
             }
         }
     }
-    // With a second y axis, each side's numbers and label take its curve's colour (when
-    // all the curves on that side share one), so it's clear which axis is whose.
     let left_color = side_color(panel, false);
     let right_color = side_color(panel, true);
     let open = |out: &mut String, c: Option<Color>| {
@@ -924,7 +883,6 @@ fn draw_panel(
                     .flatten()
                     .filter(|n| !n.is_empty());
                 let nfs = note_size(style);
-                // With a note under it, the name moves up so the pair stays centred.
                 let lift = note.map_or(0.0, |n| nfs * 1.2 * n.lines().count() as f64 / 2.0);
                 bold_open(out, bold);
                 text_at(
@@ -973,7 +931,6 @@ fn draw_panel(
         close(out, right_color);
     }
 
-    // Axis labels, offsets and title.
     let row_baseline = cell.bottom() - style.pad - text::descent(font, fs) * 0.8;
     if !layout.hide_x {
         if let Some(label) = &panel.xlabel {
@@ -1067,13 +1024,11 @@ fn draw_panel(
     if panel.legend != LegendPos::Off && has_legend(panel) {
         let mut legend_plot = plot;
         if sy2.is_some() && panel.legend == LegendPos::Out {
-            // Outside, the legend goes beyond the right axis's labels.
             legend_plot.w = cell.right()
                 - style.pad
                 - layout.legend_out.map_or(0.0, |(w, _)| w + LEGEND_OUT_GAP)
                 - plot.x;
         }
-        // Too wide for the panel: the fits' R² on a second line, then smaller text.
         let fitted = fit_legend(panel, legend_plot.w, style);
         let (lpanel, lstyle) = fitted.as_ref().map_or((panel, style), |(p, s)| (p, s));
         legend_box = Some(draw_legend(
@@ -1086,7 +1041,6 @@ fn draw_panel(
             inset,
         ));
     }
-    // How much data the legend box hides (inside the plot only).
     let covers = match legend_box {
         Some(b) if panel.legend != LegendPos::Out => obstacles(panel, &plot_scales)
             .iter()
@@ -1094,14 +1048,11 @@ fn draw_panel(
             .count(),
         _ => 0,
     };
-    // Rings and their labels last: the labels keep clear of the legend and the inset.
     let covered: Vec<Rect> = legend_box.into_iter().chain(inset).collect();
     draw_mark_points(out, panel, &plot_scales, plot, style, &covered);
     covers
 }
 
-/// Everything inside the plot area: regions, grids, filled things, reference lines, lines
-/// and markers. Used for the panel and again for an inset.
 fn draw_data(
     out: &mut String,
     panel: &Panel,
@@ -1118,8 +1069,6 @@ fn draw_data(
             _ => sy,
         }
     };
-    // Grids first (heatmap cells, filled contours, contour lines), then filled things
-    // (areas, bars, histograms, boxes), then lines and points on top.
     for s in &panel.series {
         if let Some(g) = &s.grid {
             if s.kind == PlotKind::Heatmap {
@@ -1208,15 +1157,11 @@ fn draw_data(
             }
         }
     }
-    // Strips: upright here; on their side they're drawn after the turn (dots stay round,
-    // triangles point up).
     if !panel.horizontal {
         groups::draw_strips(out, panel, sx, sy, style, false);
     }
 }
 
-/// The y range of the data with x inside `x` (left or right axis), with a little room;
-/// in axis units (log10 on a log axis). None if nothing is there.
 fn window_range(panel: &Panel, right: bool, x: (f64, f64), sy: &Scale) -> Option<(f64, f64)> {
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
     let mut take = |v: f64| {
@@ -1257,9 +1202,6 @@ fn window_range(panel: &Panel, right: bool, x: (f64, f64), sy: &Scale) -> Option
     Some((lo - pad, hi + pad))
 }
 
-/// `inset=5:8`: a zoomed copy of part of the plot in one of its corners (the emptiest,
-/// or `inset_at=`), with a thin box on the zoomed region and two guide lines to the
-/// inset. Returns the area it covers, for the legend to avoid.
 #[allow(clippy::too_many_arguments)]
 fn draw_inset(
     out: &mut String,
@@ -1276,7 +1218,6 @@ fn draw_inset(
     let cap = text::cap_height(font, tfs);
     let fg = style.foreground.hex();
     let xr = (sx.axis(inset.x.0), sx.axis(inset.x.1));
-    // The y range on the left axis, or on the right one when everything is there.
     let left = panel.series.iter().any(|s| !s.right && s.grid.is_none()) || scales.y2.is_none();
     let sy = if left { sy } else { scales.y2.unwrap_or(sy) };
     let yr = match inset.y {
@@ -1308,7 +1249,6 @@ fn draw_inset(
         };
         Rect::new(x, y, w, h)
     };
-    // The zoomed region on the main plot.
     let zx = (sx.map_axis(xr.0), sx.map_axis(xr.1));
     let zy = (sy.map_axis(yr.1), sy.map_axis(yr.0));
     let zoom = Rect::new(
@@ -1339,8 +1279,6 @@ fn draw_inset(
     let outer = outer_at(corner);
     let ir = Rect::new(outer.x + left_room, outer.y, iw, ih);
 
-    // Box on the zoomed region, and guide lines from its corners to the inset's: the
-    // pair of corners facing each other.
     let (a, b) = if ir.x > zoom.right() {
         (
             (zoom.right(), zoom.y, zoom.right(), zoom.bottom()),
@@ -1372,7 +1310,6 @@ fn draw_inset(
         n(zoom.h),
         n(lw)
     );
-    // An inset put on top of its own region (inset_at=) gets no guide lines.
     if !outer.overlaps(&zoom) {
         let _ = write!(
             out,
@@ -1389,8 +1326,6 @@ fn draw_inset(
         );
     }
 
-    // The inset: a plain background (so the data behind doesn't show), the data again on
-    // its own scales, a frame, inward ticks and small labels.
     let _ = write!(
         out,
         "\n<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{}\"/>",
@@ -1475,7 +1410,6 @@ fn draw_inset(
     Some(outer)
 }
 
-/// The scales of a panel, for things that look at all series (legend placement).
 struct Scales<'a> {
     x: &'a Scale,
     y: &'a Scale,
@@ -1495,12 +1429,8 @@ const LEGEND_ROW: f64 = 1.35;
 const LEGEND_HANDLE: f64 = 20.0;
 const LEGEND_GAP: f64 = 5.0;
 const LEGEND_INNER: f64 = 4.0;
-/// Space kept between a legend inside the plot and the plot's edge.
 const LEGEND_MARGIN: f64 = 6.0;
 
-/// A label, with `$…$` maths if it has any.
-/// Labels that mix in fallback fonts are placed piece by piece from the left (see
-/// `mathtext::to_svg`).
 fn text_at(out: &mut String, font: Font, x: f64, y: f64, size: f64, anchor: &str, s: &str) {
     let (x, anchor, left) = if mathtext::needs_fallback(font, &mathtext::plain(s)) {
         let w = mathtext::width(font, s, size);
@@ -1523,7 +1453,6 @@ fn text_at(out: &mut String, font: Font, x: f64, y: f64, size: f64, anchor: &str
     );
 }
 
-/// Text in bold (a `highlight=`ed group's name).
 fn bold_open(out: &mut String, on: bool) {
     if on {
         out.push_str("\n<g font-weight=\"bold\">");
@@ -1536,8 +1465,6 @@ fn bold_close(out: &mut String, on: bool) {
     }
 }
 
-/// How solid a filled shape is: `alpha=` as written (1 is solid), else the shape's own
-/// see-through default.
 fn fill_alpha(s: &Series, default: f64) -> f64 {
     if s.alpha_set { s.alpha } else { default }
 }
@@ -1550,7 +1477,6 @@ fn opacity(what: &str, alpha: f64) -> String {
     }
 }
 
-/// A coordinate with at most two decimals and no trailing zeros.
 fn n(v: f64) -> String {
     let s = format!("{:.2}", v);
     let s = s.trim_end_matches('0').trim_end_matches('.');
@@ -1576,12 +1502,9 @@ pub fn escape(s: &str) -> String {
     out
 }
 
-// ---------- M6: grids, violins and polar plots ----------
-
 const CB_GAP: f64 = 10.0;
 const CB_WIDTH: f64 = 10.0;
 
-/// A point of a triangle: page position and value.
 type Corner = (f64, f64, f64);
 
 #[cfg(test)]
@@ -1594,7 +1517,6 @@ mod tests {
         assert_eq!(format_value(41.2, Some(&pct)), "41%");
         assert_eq!(format_value(0.3, Some(&pct)), "<1%");
         assert_eq!(format_value(0.0, Some(&pct)), "0%");
-        // Exactly half rounds to an even "0" when written: still "<1%" (holding pressure).
         assert_eq!(format_value(0.5, Some(&pct)), "<1%");
         assert_eq!(format_value(-0.5, Some(&pct)), ">\u{2212}1%");
         assert_eq!(format_value(-0.2, Some(&pct)), ">\u{2212}1%");
@@ -1621,7 +1543,6 @@ mod tests {
         let sy = Scale::linear(0.0, 10.0, 100.0, 0.0);
         let pts = decimate(&xs, &ys, &sx, &sy);
         assert!(pts.len() < 10_000, "{}", pts.len());
-        // The single spike survives.
         assert!(pts.iter().flatten().any(|(_, py)| *py == 0.0));
     }
 

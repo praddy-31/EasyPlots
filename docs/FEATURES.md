@@ -138,7 +138,7 @@ has a known pitfall, with `⇥ apply` when an option fixes it (`⌘Z` takes it b
 |---|---|---|
 | `line` | lines through points | `markers`, `dash=`, `band`, `values` |
 | `scatter` | points | `marker=`; `c=mass` colours each point by a number column, with a colour bar (`cmap=`, `zlim=`, `zlabel=`) |
-| `bar` | bars | `stacked`, `values` (the number on each bar) |
+| `bar` | bars | `stacked` (`grouped`, the default, undoes it), `values` (the number on each bar) |
 | `step` | steps | `step=pre\|mid\|post` |
 | `area` | filled to zero | `stacked`, `y=low,high between` |
 | `hist` | histogram (`x=` the values) | `bins=30`, `density`, `stacked` |
@@ -146,7 +146,7 @@ has a known pitfall, with `⇥ apply` when an option fixes it (`⌘Z` takes it b
 | `box` | box plots | `x=group` to group by a text column; `summary` writes N and mean ± sd under each |
 | `violin` | box plots shaped by density | as `box`, `bw=` |
 | `strip` | every value as a dot, per group | `mean`, `median` (`mean=label`, `median=label`), `jitter`; over a box: `box f x=g y=v + strip f x=g y=v` |
-| `heatmap` | coloured table | `values`, `cmap=`, `zlim=`, `zlabel=` |
+| `heatmap` | coloured table | a table, or `x= y= z=` (one row per point); `values`, `cmap=`, `zlim=`, `zlabel=` |
 | `contour` | lines of equal value | `filled`, `levels=10`, `cmap=` |
 | `resid` | each point's distance from its fit, around a zero line | needs `fit=`; beside the fit: `scatter f x=a y=b fit=linear ; resid f x=a y=b fit=linear`; on the same plot: `… + resid y=b fit=linear axis=right`; as a histogram: `resid … hist` (with `bins=12`, `density`) |
 | `qq` | normal Q–Q plot of a fit's residuals: on the dashed line if they are normal | needs `fit=`; a panel of its own |

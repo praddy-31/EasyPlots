@@ -1,12 +1,3 @@
-//! The EasyPlots macOS app: a menu-bar icon, the launcher window and the settings window.
-//!
-//! The app normally runs as an *accessory* (menu bar only, no Dock icon). While Settings
-//! is open it becomes a *regular* app with a Dock icon, and goes back when Settings closes.
-//! All plotting work is done by `easyplots-core`; this crate only handles the macOS side.
-//!
-//! Started under the name `easyplots` (through the link that "Install Terminal Command…"
-//! creates), the program behaves as the terminal command instead and opens no windows.
-
 mod commands;
 mod glass;
 mod hotkey;
@@ -114,8 +105,6 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| match (window.label(), event) {
-            // Clicking anywhere else dismisses the launcher, like Spotlight or fuzzel.
-            // (Not while a Save dialog is open on top of it, nor while pinned with ⌘P.)
             (windows::LAUNCHER, WindowEvent::Focused(focused)) => {
                 let state = window.state::<AppState>();
                 let held = state.hold_open.load(std::sync::atomic::Ordering::SeqCst)
@@ -124,7 +113,6 @@ fn main() {
                     let _ = window.hide();
                 }
             }
-            // Files dragged onto the launcher (pinned with ⌘P so it stays open meanwhile).
             (windows::LAUNCHER, WindowEvent::DragDrop(drag)) => {
                 windows::files_dragged(window.app_handle(), drag);
             }
@@ -145,7 +133,6 @@ fn main() {
             RunEvent::ExitRequested {
                 api, code: None, ..
             } => api.prevent_exit(),
-            // Opening EasyPlots.app again (Finder, Launchpad, Dock) shows Settings.
             #[cfg(target_os = "macos")]
             RunEvent::Reopen { .. } => windows::open_settings(app),
             _ => {}

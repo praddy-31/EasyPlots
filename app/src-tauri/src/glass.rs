@@ -1,5 +1,3 @@
-//! The launcher's blur strength (`[launcher] blur`, or Palette's `palette glass easyplots`).
-//!
 //! macOS has no public blur radius. Ghostty, kitty, WezTerm and Dispatch all use the same
 //! private WindowServer call, `CGSSetWindowBackgroundBlurRadius`, and so does this. It is
 //! looked up by name at run time (`dlsym`), never linked, so if a macOS update removes it
@@ -43,7 +41,6 @@ pub fn set_radius(w: &tauri::WebviewWindow, radius: u32) -> Result<(), String> {
     }
 }
 
-/// Elsewhere there is no blur behind windows: nothing to do, nothing to warn about.
 #[cfg(not(target_os = "macos"))]
 pub fn set_radius(_w: &tauri::WebviewWindow, _radius: u32) -> Result<(), String> {
     Ok(())

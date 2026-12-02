@@ -63,7 +63,7 @@ mod tests {
     #[test]
     fn recognises_and_saves_tables() {
         assert!(table("hello world").is_none());
-        assert!(table("t\ttemp").is_none()); // a header alone
+        assert!(table("t\ttemp").is_none());
         let t = table("t\ttemp\n1\t20.5\n2\t21\n").unwrap();
         assert_eq!(t.column_names().collect::<Vec<_>>(), ["t", "temp"]);
         let dir = std::env::temp_dir().join(format!("easyplots-paste-{}", std::process::id()));

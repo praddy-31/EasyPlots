@@ -1,6 +1,3 @@
-//! Plots of several variables together: stacking series, grids for heatmaps and contours,
-//! and the reference values a second axis is lined up with.
-
 use super::*;
 
 /// `stacked`: bars at the same x, and areas, sit on top of each other.
@@ -82,7 +79,6 @@ pub(super) fn grid_layer(
             ));
         };
         let (_, z) = numbers(table, &column_or_calc(table, zname)?, &zname.span)?;
-        // Each axis: its distinct values in order, and every row's place among them.
         let axis = |name: &Spanned<String>, up: bool| -> Result<GridAxis, Error> {
             let col = column_or_calc(table, name)?;
             let (label, kind, values, text) = match col {
@@ -123,7 +119,6 @@ pub(super) fn grid_layer(
                     })
                     .collect();
                 let n = names.len();
-                // Text rows read from the top, like a table.
                 let (idx, names) = if up {
                     (
                         idx.iter().map(|i| n - 1 - i).collect(),
@@ -192,7 +187,6 @@ pub(super) fn grid_layer(
         });
     }
 
-    // A table of values.
     let names: Vec<&str> = table.column_names().collect();
     let generated = names.iter().all(|n| n.starts_with("column "));
     let label_col: Option<usize> = match &layer.x {
@@ -202,8 +196,6 @@ pub(super) fn grid_layer(
                 .columns
                 .first()
                 .is_some_and(|c| c.data.kind() == ColumnKind::Text);
-            // Row names: text, an empty first header cell, or a header of x values
-            // ("y, 0, 0.5, 1…") above a first column of y values.
             let numeric = |n: &&str| n.trim().parse::<f64>().is_ok();
             let header_of_numbers = !generated
                 && names.len() > 2
@@ -266,7 +258,6 @@ pub(super) fn grid_layer(
     };
     let (nx, ny) = (cols.len(), keep.len());
     if contour {
-        // Real coordinates where the names and the first column are numbers.
         let mut xs: Vec<(f64, usize)> = cols
             .iter()
             .enumerate()
@@ -303,7 +294,6 @@ pub(super) fn grid_layer(
             zname: String::new(),
         });
     }
-    // Heatmap: the first row on top.
     let mut z = Vec::with_capacity(nx * ny);
     for j in 0..ny {
         let row = ny - 1 - j;
@@ -361,7 +351,6 @@ pub(super) fn second_axis_refs(
     if spec.vlines2.is_empty() && !has_vertical {
         return Ok(r);
     }
-    // The data's extent, widened, to search for the main-axis value of a second-axis one.
     let extent = |vals: Vec<f64>, lim: (Option<f64>, Option<f64>)| {
         let lo = lim
             .0
